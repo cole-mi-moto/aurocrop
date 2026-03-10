@@ -1,0 +1,1332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AuroCrop - AI Digital Agronomist</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      font-family: 'Inter', sans-serif;
+    }
+
+    body {
+      background: #000;
+      color: #fff;
+      overflow-x: hidden;
+      min-height: 100vh;
+    }
+
+    .app-container {
+      min-height: 100vh;
+      background: #000;
+      color: #fff;
+      position: relative;
+    }
+
+    .bg-animated {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .blob {
+      position: absolute;
+      background: #84cc16;
+      border-radius: 50%;
+      filter: blur(64px);
+      opacity: 0.05;
+    }
+
+    .blob-1 {
+      top: 0;
+      left: 25%;
+      width: 384px;
+      height: 384px;
+      animation: pulse-slow 4s ease-in-out infinite;
+    }
+
+    .blob-2 {
+      bottom: 0;
+      right: 25%;
+      width: 384px;
+      height: 384px;
+      animation: pulse-slow 4s ease-in-out infinite;
+      animation-delay: 2s;
+    }
+
+    @media (max-width: 768px) {
+      .blob-1, .blob-2 {
+        width: 256px;
+        height: 256px;
+      }
+    }
+
+    .content-wrapper {
+      position: relative;
+      z-index: 10;
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 1.5rem 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .content-wrapper {
+        padding: 3rem 1rem;
+      }
+    }
+
+    /* Header Styles */
+    .header {
+      text-align: center;
+      margin-bottom: 2rem;
+    }
+
+    @media (min-width: 768px) {
+      .header {
+        margin-bottom: 4rem;
+      }
+    }
+
+    .header-title-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .header-title-wrapper {
+        gap: 0.75rem;
+        margin-bottom: 1rem;
+      }
+    }
+
+    .logo-icon {
+      width: 48px;
+      height: 48px;
+      background: #84cc16;
+      border-radius: 0.75rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: rotate(12deg);
+      transition: transform 0.3s;
+      animation: float 3s ease-in-out infinite;
+    }
+
+    @media (min-width: 768px) {
+      .logo-icon {
+        width: 64px;
+        height: 64px;
+        border-radius: 1rem;
+      }
+    }
+
+    .logo-icon:hover {
+      transform: rotate(0deg);
+    }
+
+    .header-title {
+      font-size: 2.25rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    @media (min-width: 768px) {
+      .header-title {
+        font-size: 3rem;
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .header-title {
+        font-size: 3.75rem;
+      }
+    }
+
+    .gradient-text {
+      background: linear-gradient(135deg, #84cc16, #65a30d);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .header-subtitle {
+      color: #9ca3af;
+      font-size: 0.875rem;
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 0 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .header-subtitle {
+        font-size: 1.125rem;
+      }
+    }
+
+    .header-tagline {
+      color: #6b7280;
+      font-size: 0.75rem;
+      margin-top: 0.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .header-tagline {
+        font-size: 0.875rem;
+      }
+    }
+
+    /* Grid Layout */
+    .main-grid {
+      display: grid;
+      gap: 1.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .main-grid {
+        gap: 2rem;
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .main-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    /* Card Styles */
+    .card {
+      background: linear-gradient(to bottom right, #111827, #1f2937);
+      border-radius: 1rem;
+      padding: 1.5rem;
+      border: 1px solid #374151;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+    }
+
+    @media (min-width: 768px) {
+      .card {
+        border-radius: 1.5rem;
+        padding: 2rem;
+      }
+    }
+
+    .card-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .card-title {
+        font-size: 1.5rem;
+        margin-bottom: 1.5rem;
+      }
+    }
+
+    /* Upload Section */
+    .upload-zone {
+      border: 2px dashed #4b5563;
+      border-radius: 0.75rem;
+      padding: 2rem;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+
+    @media (min-width: 768px) {
+      .upload-zone {
+        border-radius: 1rem;
+        padding: 3rem;
+      }
+    }
+
+    .upload-zone:hover {
+      border-color: #84cc16;
+    }
+
+    .upload-icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 1rem;
+      color: #6b7280;
+      transition: color 0.3s;
+    }
+
+    @media (min-width: 768px) {
+      .upload-icon {
+        width: 64px;
+        height: 64px;
+        margin-bottom: 1.5rem;
+      }
+    }
+
+    .upload-zone:hover .upload-icon {
+      color: #84cc16;
+    }
+
+    .preview-image {
+      max-height: 192px;
+      width: 100%;
+      object-fit: contain;
+      margin: 0 auto;
+      border-radius: 0.75rem;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+    }
+
+    @media (min-width: 768px) {
+      .preview-image {
+        max-height: 256px;
+      }
+    }
+
+    /* Button */
+    .btn-primary {
+      width: 100%;
+      margin-top: 1rem;
+      background: #84cc16;
+      color: #000;
+      font-weight: 700;
+      padding: 0.75rem 1rem;
+      border-radius: 0.75rem;
+      transition: all 0.3s;
+      border: none;
+      cursor: pointer;
+      font-size: 0.875rem;
+    }
+
+    @media (min-width: 768px) {
+      .btn-primary {
+        margin-top: 1.5rem;
+        padding: 1rem;
+        font-size: 1rem;
+      }
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #65a30d;
+      transform: scale(1.05);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    /* Info Cards Grid */
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-top: 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .info-grid {
+        gap: 1rem;
+        margin-top: 1.5rem;
+      }
+    }
+
+    .info-card {
+      background: rgba(17, 24, 39, 0.5);
+      backdrop-filter: blur(4px);
+      border: 1px solid #374151;
+      border-radius: 0.75rem;
+      padding: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .info-card {
+        border-radius: 1rem;
+        padding: 1rem;
+      }
+    }
+
+    .info-icon {
+      color: #84cc16;
+      margin-bottom: 0.25rem;
+    }
+
+    @media (min-width: 768px) {
+      .info-icon {
+        margin-bottom: 0.5rem;
+      }
+    }
+
+    .info-label {
+      font-size: 0.75rem;
+      color: #9ca3af;
+    }
+
+    @media (min-width: 768px) {
+      .info-label {
+        font-size: 0.875rem;
+      }
+    }
+
+    .info-value {
+      font-size: 1.125rem;
+      font-weight: 700;
+    }
+
+    @media (min-width: 768px) {
+      .info-value {
+        font-size: 1.25rem;
+      }
+    }
+
+    /* Result Cards */
+    .result-card {
+      backdrop-filter: blur(10px);
+      background: rgba(31, 41, 55, 0.8);
+      border: 1px solid #374151;
+      border-radius: 1rem;
+      padding: 1rem;
+      animation: slideIn 0.5s ease-out forwards;
+    }
+
+    @media (min-width: 768px) {
+      .result-card {
+        border-radius: 1.5rem;
+        padding: 1.5rem;
+      }
+    }
+
+    .results-space > * + * {
+      margin-top: 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .results-space > * + * {
+        margin-top: 1.5rem;
+      }
+    }
+
+    .status-card {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .status-card {
+        gap: 0.75rem;
+        margin-bottom: 1rem;
+      }
+    }
+
+    .status-icon {
+      width: 24px;
+      height: 24px;
+    }
+
+    @media (min-width: 768px) {
+      .status-icon {
+        width: 32px;
+        height: 32px;
+      }
+    }
+
+    /* Stage & Health Grid */
+    .stage-grid {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .stage-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem;
+      }
+    }
+
+    .stage-card {
+      backdrop-filter: blur(10px);
+      background: rgba(31, 41, 55, 0.8);
+      border: 1px solid #374151;
+      border-radius: 0.75rem;
+      padding: 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .stage-card {
+        border-radius: 1rem;
+        padding: 1.5rem;
+      }
+    }
+
+    .stage-label {
+      font-size: 0.75rem;
+      color: #9ca3af;
+      margin-bottom: 0.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .stage-label {
+        font-size: 0.875rem;
+      }
+    }
+
+    .stage-content {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .stage-content {
+        gap: 0.75rem;
+      }
+    }
+
+    .stage-emoji {
+      font-size: 1.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .stage-emoji {
+        font-size: 1.875rem;
+      }
+    }
+
+    .stage-name {
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    @media (min-width: 768px) {
+      .stage-name {
+        font-size: 1.125rem;
+      }
+    }
+
+    /* Recommendations */
+    .recommendation-item {
+      display: flex;
+      gap: 0.5rem;
+      align-items: flex-start;
+    }
+
+    @media (min-width: 768px) {
+      .recommendation-item {
+        gap: 0.75rem;
+      }
+    }
+
+    .recommendation-number {
+      width: 20px;
+      height: 20px;
+      background: rgba(132, 204, 22, 0.2);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 0.125rem;
+    }
+
+    @media (min-width: 768px) {
+      .recommendation-number {
+        width: 24px;
+        height: 24px;
+      }
+    }
+
+    .recommendation-number span {
+      color: #84cc16;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+
+    @media (min-width: 768px) {
+      .recommendation-number span {
+        font-size: 0.875rem;
+      }
+    }
+
+    .recommendation-text {
+      font-size: 0.75rem;
+      color: #d1d5db;
+      flex: 1;
+    }
+
+    @media (min-width: 768px) {
+      .recommendation-text {
+        font-size: 0.875rem;
+      }
+    }
+
+    /* Harvest Ready Card */
+    .harvest-card {
+      backdrop-filter: blur(10px);
+      background: rgba(132, 204, 22, 0.05);
+      border: 1px solid rgba(132, 204, 22, 0.3);
+      border-radius: 1rem;
+      padding: 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .harvest-card {
+        border-radius: 1.5rem;
+        padding: 1.5rem;
+      }
+    }
+
+    .harvest-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .harvest-header {
+        gap: 0.75rem;
+        margin-bottom: 1rem;
+      }
+    }
+
+    .harvest-icon-wrapper {
+      width: 40px;
+      height: 40px;
+      background: #84cc16;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    @media (min-width: 768px) {
+      .harvest-icon-wrapper {
+        width: 48px;
+        height: 48px;
+      }
+    }
+
+    .harvest-grid {
+      display: grid;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    @media (min-width: 640px) {
+      .harvest-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 768px) {
+      .harvest-grid {
+        gap: 1rem;
+        margin-top: 1rem;
+      }
+    }
+
+    .harvest-stat {
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 0.75rem;
+      padding: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .harvest-stat {
+        padding: 1rem;
+      }
+    }
+
+    /* Alert Card */
+    .alert-card {
+      backdrop-filter: blur(10px);
+      background: rgba(239, 68, 68, 0.05);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      border-radius: 1rem;
+      padding: 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .alert-card {
+        border-radius: 1.5rem;
+        padding: 1.5rem;
+      }
+    }
+
+    /* Error Alert */
+    .error-alert {
+      margin-top: 1rem;
+      padding: 0.75rem;
+      background: rgba(239, 68, 68, 0.1);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      border-radius: 0.75rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      animation: slideIn 0.5s ease-out forwards;
+    }
+
+    @media (min-width: 768px) {
+      .error-alert {
+        padding: 1rem;
+        gap: 0.75rem;
+      }
+    }
+
+    .error-icon {
+      width: 20px;
+      height: 20px;
+      color: #ef4444;
+      flex-shrink: 0;
+      margin-top: 0.125rem;
+    }
+
+    .error-text {
+      color: #f87171;
+      font-size: 0.75rem;
+    }
+
+    @media (min-width: 768px) {
+      .error-text {
+        font-size: 0.875rem;
+      }
+    }
+
+    /* Empty State */
+    .empty-state {
+      backdrop-filter: blur(10px);
+      background: rgba(31, 41, 55, 0.8);
+      border: 1px solid #374151;
+      border-radius: 1rem;
+      padding: 2rem;
+      text-align: center;
+    }
+
+    @media (min-width: 768px) {
+      .empty-state {
+        border-radius: 1.5rem;
+        padding: 3rem;
+      }
+    }
+
+    .empty-icon {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 1rem;
+      color: #6b7280;
+      animation: float 3s ease-in-out infinite;
+    }
+
+    @media (min-width: 768px) {
+      .empty-icon {
+        width: 80px;
+        height: 80px;
+        margin-bottom: 1.5rem;
+      }
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 3rem;
+      text-align: center;
+      padding-bottom: 1.5rem;
+    }
+
+    @media (min-width: 768px) {
+      .footer {
+        margin-top: 4rem;
+        padding-bottom: 2rem;
+      }
+    }
+
+    .footer-badge {
+      display: inline-block;
+      background: rgba(17, 24, 39, 0.5);
+      backdrop-filter: blur(4px);
+      border: 1px solid #374151;
+      border-radius: 9999px;
+      padding: 0.5rem 1rem;
+      margin-bottom: 1rem;
+    }
+
+    @media (min-width: 768px) {
+      .footer-badge {
+        padding: 0.75rem 1.5rem;
+      }
+    }
+
+    .footer-badge-text {
+      font-size: 0.75rem;
+      color: #9ca3af;
+    }
+
+    @media (min-width: 768px) {
+      .footer-badge-text {
+        font-size: 0.875rem;
+      }
+    }
+
+    .footer-text {
+      font-size: 0.75rem;
+      color: #6b7280;
+    }
+
+    .footer-team {
+      font-size: 0.75rem;
+      color: #374151;
+      margin-top: 0.5rem;
+    }
+
+    /* Loading Spinner */
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 3px solid #000;
+      border-top-color: transparent;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+
+    @media (min-width: 768px) {
+      .spinner {
+        width: 20px;
+        height: 20px;
+      }
+    }
+
+    /* Demo Note */
+    .demo-note {
+      background: rgba(132, 204, 22, 0.1);
+      border: 1px solid rgba(132, 204, 22, 0.3);
+      border-radius: 0.75rem;
+      padding: 0.75rem;
+      margin-top: 1rem;
+      font-size: 0.75rem;
+      color: #84cc16;
+      text-align: center;
+    }
+
+    @media (min-width: 768px) {
+      .demo-note {
+        font-size: 0.875rem;
+        padding: 1rem;
+      }
+    }
+
+    /* Animations */
+    @keyframes pulse-slow {
+      0%, 100% { opacity: 0.05; transform: scale(1); }
+      50% { opacity: 0.1; transform: scale(1.1); }
+    }
+    
+    @keyframes float {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-20px); }
+    }
+    
+    @keyframes slideIn {
+      from {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Utility Classes */
+    .flex { display: flex; }
+    .flex-col { flex-direction: column; }
+    .items-center { align-items: center; }
+    .justify-center { justify-content: center; }
+    .gap-2 { gap: 0.5rem; }
+    .text-lime-500 { color: #84cc16; }
+    .text-red-500 { color: #ef4444; }
+    .text-white { color: #fff; }
+    .text-black { color: #000; }
+    .font-bold { font-weight: 700; }
+    .font-semibold { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useRef } = React;
+
+    // Icon Components
+    const Upload = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <polyline points="17 8 12 3 7 8" />
+        <line x1="12" y1="3" x2="12" y2="15" />
+      </svg>
+    );
+
+    const Leaf = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+        <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+      </svg>
+    );
+
+    const Clock = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <polyline points="12 6 12 12 16 14" />
+      </svg>
+    );
+
+    const TrendingUp = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="23 6 13.5 15.5 8.5 10.5 1 18" />
+        <polyline points="17 6 23 6 23 12" />
+      </svg>
+    );
+
+    const Package = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16.5 9.4 7.55 4.24" />
+        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+        <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+        <line x1="12" y1="22.08" x2="12" y2="12" />
+      </svg>
+    );
+
+    const AlertCircle = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+    );
+
+    const CheckCircle = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+        <polyline points="22 4 12 14.01 9 11.01" />
+      </svg>
+    );
+
+    const XCircle = ({ className }) => (
+      <svg className={className} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="15" y1="9" x2="9" y2="15" />
+        <line x1="9" y1="9" x2="15" y2="15" />
+      </svg>
+    );
+
+    function AuroCropDemo() {
+      const [image, setImage] = useState(null);
+      const [imagePreview, setImagePreview] = useState(null);
+      const [analyzing, setAnalyzing] = useState(false);
+      const [result, setResult] = useState(null);
+      const [error, setError] = useState(null);
+      const fileInputRef = useRef(null);
+
+      const handleImageUpload = (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          setImage(file);
+          setError(null);
+          setResult(null);
+          
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            setImagePreview(reader.result);
+          };
+          reader.readAsDataURL(file);
+        }
+      };
+
+      // LIVE AI analysis (calls your local FastAPI server)
+// LIVE AI analysis (calls your local FastAPI server)
+const analyzeImage = async () => {
+  if (!image) return;
+
+  setAnalyzing(true);
+  setError(null);
+
+  try {
+    const formData = new FormData();
+    formData.append("file", image);
+
+    const res = await fetch("http://127.0.0.1:8000/predict", {
+      method: "POST",
+      body: formData,
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`API error ${res.status}: ${text}`);
+    }
+
+    const data = await res.json();
+
+    // Your API already returns the exact format the UI expects
+    setResult(data);
+  } catch (err) {
+    console.error(err);
+    setError("Failed to analyze image. Make sure your API is running: uvicorn api:app --reload --host 127.0.0.1 --port 8000");
+  } finally {
+    setAnalyzing(false);
+  }
+};
+  
+
+   
+
+      const getDevelopmentStageInfo = (stage) => {
+        const stages = {
+          seedling: { label: 'Seedling', color: '#86efac', icon: '🌱' },
+          vegetative: { label: 'Vegetative Growth', color: '#4ade80', icon: '🌿' },
+          flowering: { label: 'Flowering', color: '#fbbf24', icon: '🌸' },
+          fruiting: { label: 'Fruiting', color: '#fb923c', icon: '🍅' },
+          ripening: { label: 'Ripening', color: '#ef4444', icon: '🔴' },
+          overripe: { label: 'Overripe', color: '#7f1d1d', icon: '⚠️' },
+          not_applicable: { label: 'N/A', color: '#9ca3af', icon: '❓' }
+        };
+        return stages[stage] || stages.not_applicable;
+      };
+
+      const getHealthStatusInfo = (status) => {
+        const statuses = {
+          healthy: { label: 'Healthy', color: '#10b981', icon: '✅' },
+          stressed: { label: 'Stressed', color: '#f59e0b', icon: '⚡' },
+          diseased: { label: 'Diseased', color: '#ef4444', icon: '🦠' },
+          pest_damage: { label: 'Pest Damage', color: '#dc2626', icon: '🐛' }
+        };
+        return statuses[status] || statuses.healthy;
+      };
+
+      const getByProductInfo = (product) => {
+        const products = {
+          fresh_market: { label: 'Fresh Market (Grade A)', icon: '🏪', description: 'Premium quality for direct sale' },
+          tomato_sauce: { label: 'Tomato Sauce (Grade B)', icon: '🍝', description: 'Perfect for sauce production' },
+          tomato_paste: { label: 'Tomato Paste (Grade B)', icon: '🥫', description: 'Ideal for paste manufacturing' },
+          sun_dried: { label: 'Sun-Dried (Grade C)', icon: '☀️', description: 'Best for drying process' },
+          juice: { label: 'Tomato Juice (Grade C)', icon: '🧃', description: 'Suitable for juice extraction' },
+          not_suitable: { label: 'Not Suitable', icon: '❌', description: 'May need composting' }
+        };
+        return products[product] || products.not_suitable;
+      };
+
+      return (
+        <div className="app-container">
+          {/* Animated Background */}
+          <div className="bg-animated">
+            <div className="blob blob-1"></div>
+            <div className="blob blob-2"></div>
+          </div>
+
+          <div className="content-wrapper">
+            {/* Header */}
+            <header className="header">
+              <div className="header-title-wrapper">
+                <div className="logo-icon">
+                  <Leaf />
+                </div>
+                <h1 className="header-title">
+                  AURO<span className="gradient-text">CROP</span>
+                </h1>
+              </div>
+              <p className="header-subtitle">
+                AI-Powered Digital Agronomist for Ugandan Tomato Farmers
+              </p>
+              <p className="header-tagline">
+                24/7 Real-time Crop Surveillance & Profit Protection
+              </p>
+            </header>
+
+            {/* Main Content */}
+            <div className="main-grid">
+              {/* Upload Section */}
+              <div>
+                <div className="card">
+                  <h2 className="card-title">
+                    <Upload className="text-lime-500" />
+                    Upload Plant Image
+                  </h2>
+                  
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageUpload}
+                    style={{ display: 'none' }}
+                  />
+                  
+                  <div className="upload-zone" onClick={() => fileInputRef.current?.click()}>
+                    {imagePreview ? (
+                      <img src={imagePreview} alt="Preview" className="preview-image" />
+                    ) : (
+                      <>
+                        <Upload className="upload-icon" />
+                        <p style={{ color: '#9ca3af', marginBottom: '0.5rem', fontSize: '0.875rem' }}>
+                          Click to upload tomato plant image
+                        </p>
+                        <p style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                          Supports JPG, PNG, WebP
+                        </p>
+                      </>
+                    )}
+                  </div>
+
+                  {image && (
+                    <button onClick={analyzeImage} disabled={analyzing} className="btn-primary">
+                      {analyzing ? (
+                        <span className="flex items-center justify-center gap-2">
+                          <div className="spinner"></div>
+                          Analyzing Plant...
+                        </span>
+                      ) : (
+                        'Analyze Plant 🔍'
+                      )}
+                    </button>
+                  )}
+
+                  {error && (
+                    <div className="error-alert">
+                      <AlertCircle className="error-icon" />
+                      <p className="error-text">{error}</p>
+                    </div>
+                  )}
+
+                  <div className="demo-note">
+  ✅ Live Mode: Using your locally trained tomato ripeness model (FastAPI).
+</div>
+</div>
+
+
+                {/* Info Cards */}
+                <div className="info-grid">
+                  <div className="info-card">
+                    <div className="info-icon">
+                      <Clock />
+                    </div>
+                    <p className="info-label">Quick Analysis</p>
+                    <p className="info-value">~10s</p>
+                  </div>
+                  <div className="info-card">
+                    <div className="info-icon">
+                      <TrendingUp />
+                    </div>
+                    <p className="info-label">Accuracy</p>
+                    <p className="info-value">95%+</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Results Section */}
+              <div>
+                {result ? (
+                  <div className="results-space">
+                    {/* Validation Status */}
+                    <div className="result-card" style={{
+                      borderColor: result.isPlant && result.isTomato ? 'rgba(132, 204, 22, 0.3)' : 'rgba(239, 68, 68, 0.3)'
+                    }}>
+                      <div className="status-card">
+                        {result.isPlant && result.isTomato ? (
+                          <>
+                            <CheckCircle className="status-icon text-lime-500" />
+                            <div>
+                              <h3 style={{ fontSize: '1.125rem', fontWeight: '700', color: '#84cc16' }}>
+                                Tomato Plant Detected!
+                              </h3>
+                              <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>
+                                Confidence: {result.confidence}%
+                              </p>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="status-icon text-red-500" />
+                            <div>
+                              <h3 style={{ fontSize: '1.125rem', fontWeight: '700', color: '#ef4444' }}>
+                                {result.isPlant ? 'Not a Tomato Plant' : 'Not a Plant'}
+                              </h3>
+                              <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>
+                                Please upload a tomato plant image
+                              </p>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      {result.summary && (
+                        <p style={{ fontSize: '0.875rem', color: '#d1d5db', marginTop: '0.75rem' }}>
+                          {result.summary}
+                        </p>
+                      )}
+                    </div>
+
+                    {result.isPlant && result.isTomato && (
+                      <>
+                        {/* Development Stage & Health */}
+                        <div className="stage-grid">
+                          <div className="stage-card">
+                            <p className="stage-label">Development Stage</p>
+                            <div className="stage-content">
+                              <span className="stage-emoji">
+                                {getDevelopmentStageInfo(result.developmentStage).icon}
+                              </span>
+                              <p className="stage-name" style={{ 
+                                color: getDevelopmentStageInfo(result.developmentStage).color 
+                              }}>
+                                {getDevelopmentStageInfo(result.developmentStage).label}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="stage-card">
+                            <p className="stage-label">Health Status</p>
+                            <div className="stage-content">
+                              <span className="stage-emoji">
+                                {getHealthStatusInfo(result.healthStatus).icon}
+                              </span>
+                              <p className="stage-name" style={{ 
+                                color: getHealthStatusInfo(result.healthStatus).color 
+                              }}>
+                                {getHealthStatusInfo(result.healthStatus).label}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Harvest Ready Status */}
+                        {result.harvestReady && (
+                          <div className="harvest-card">
+                            <div className="harvest-header">
+                              <div className="harvest-icon-wrapper">
+                                <CheckCircle className="text-black" />
+                              </div>
+                              <div>
+                                <h3 style={{ fontSize: '1.125rem', fontWeight: '700', color: '#84cc16' }}>
+                                  Ready to Harvest!
+                                </h3>
+                                <p style={{ fontSize: '0.875rem', color: '#9ca3af' }}>
+                                  Optimal harvest window detected
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="harvest-grid">
+                              <div className="harvest-stat">
+                                <div className="flex items-center gap-2" style={{ marginBottom: '0.25rem' }}>
+                                  <Clock style={{ width: '16px', height: '16px', color: '#84cc16' }} />
+                                  <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Shelf Life</p>
+                                </div>
+                                <p style={{ fontSize: '1.5rem', fontWeight: '700', color: '#fff' }}>
+                                  {result.shelfLifeDays} days
+                                </p>
+                              </div>
+
+                              <div className="harvest-stat">
+                                <div className="flex items-center gap-2" style={{ marginBottom: '0.25rem' }}>
+                                  <Package style={{ width: '16px', height: '16px', color: '#84cc16' }} />
+                                  <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Best Use</p>
+                                </div>
+                                <p style={{ fontSize: '0.875rem', fontWeight: '700', color: '#fff' }}>
+                                  {getByProductInfo(result.bestByProduct).icon} {getByProductInfo(result.bestByProduct).label}
+                                </p>
+                                <p style={{ fontSize: '0.75rem', color: '#6b7280', marginTop: '0.25rem' }}>
+                                  {getByProductInfo(result.bestByProduct).description}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Pest/Disease Alert */}
+                        {result.pestOrDisease && result.pestOrDisease !== 'none' && (
+                          <div className="alert-card">
+                            <div className="flex items-center gap-2" style={{ marginBottom: '0.5rem' }}>
+                              <AlertCircle className="text-red-500" />
+                              <h3 style={{ fontSize: '1rem', fontWeight: '700', color: '#ef4444' }}>
+                                Alert Detected
+                              </h3>
+                            </div>
+                            <p style={{ fontSize: '0.875rem', color: '#d1d5db' }}>
+                              <span className="font-semibold">{result.pestOrDisease}</span> detected
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Recommendations */}
+                        <div className="result-card">
+                          <h3 className="card-title">
+                            <Leaf className="text-lime-500" />
+                            Recommendations
+                          </h3>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                            {(result.recommendations || []).map((rec, index) => ( 
+                              <div key={index} className="recommendation-item">
+                                <div className="recommendation-number">
+                                  <span>{index + 1}</span>
+                                </div>
+                                <p className="recommendation-text">{rec}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="empty-state">
+                    <Leaf className="empty-icon" />
+                    <h3 style={{ fontSize: '1.125rem', fontWeight: '700', color: '#9ca3af', marginBottom: '0.5rem' }}>
+                      Upload an Image to Start
+                    </h3>
+                    <p style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+                      Our AI will analyze your tomato plant and provide detailed insights
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <footer className="footer">
+              <div className="footer-badge">
+                <p className="footer-badge-text">
+                  <span className="text-lime-500 font-semibold">ZERO WASTE</span> · <span className="gradient-text font-semibold">MAXIMUM PROFIT</span>
+                </p>
+              </div>
+              <p className="footer-text">
+                Securing the future of Ugandan Agriculture
+              </p>
+              <p className="footer-team">
+                Ebong Jesse Johnson · Cole Rodney Migisha · Adrian Rugaba
+              </p>
+            </footer>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(AuroCropDemo));
+  </script>
+</body>
+</html>
