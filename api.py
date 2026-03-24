@@ -13,7 +13,7 @@ app = FastAPI()
 # Allow your frontend to call the API (CORS)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:5500", "http://localhost:5500"],
+    allow_origins=["*"],  # Allow Quest app, LocalTunnel, and local network
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -33,7 +33,14 @@ detector_preprocess = detector_weights.transforms()
 imagenet_labels = detector_weights.meta["categories"]
 
 TOMATO_KEYWORDS = ["tomato"]
-PLANT_KEYWORDS = ["plant", "leaf", "tree", "flower", "vegetable", "fruit"]
+PLANT_KEYWORDS = [
+    "plant", "leaf", "tree", "flower", "vegetable", "fruit", 
+    "greenhouse", "pot", "vine", "bell pepper", "corn", "strawberry", 
+    "earthstar", "mushroom", "daisy", "rose", "garden", "crop",
+    "granny smith", "orange", "lemon", "fig", "acorn squash",
+    "banana", "apple", "pineapple", "cucumber", "zucchini",
+    "gourds", "squash", "pumpkin", "bucket", "basket"
+]
 
 # ---- RIPENESS MODEL (YOUR TRAINED MODEL) ----
 model = models.resnet18(pretrained=False)
@@ -55,15 +62,28 @@ def detect_tomato_or_plant(img: Image.Image):
         logits = detector(x)
         probs = torch.softmax(logits, dim=1)[0]
 
-    top_prob, top_idx = torch.max(probs, dim=0)
+    # Get the top 5 probabilities instead of just top 1 to be more forgiving
+    top_probs, top_idxs = torch.topk(probs, 5)
 
-    label = imagenet_labels[int(top_idx)].lower()
-    conf = float(top_prob.item() * 100)
+    is_tomato = False
+    is_plantish = False
+    detected_label = imagenet_labels[int(top_idxs[0])].lower()
+    detected_conf = float(top_probs[0].item() * 100)
 
-    is_tomato = any(k in label for k in TOMATO_KEYWORDS)
-    is_plantish = any(k in label for k in PLANT_KEYWORDS)
+    for i in range(5):
+        label = imagenet_labels[int(top_idxs[i])].lower()
+        if any(k in label for k in TOMATO_KEYWORDS):
+            is_tomato = True
+        if any(k in label for k in PLANT_KEYWORDS):
+            is_plantish = True
 
-    return is_tomato, is_plantish, label, conf
+    # If the model thinks it's a plant but not explicitly a tomato, 
+    # let's proceed to the actual ripeness model anyway since ImageNet
+    # is often bad at distinguishing generic plant leaves.
+    if is_plantish:
+        is_tomato = True
+
+    return is_tomato, is_plantish, detected_label, detected_conf
 
 @app.get("/")
 def root():
@@ -141,3 +161,6 @@ async def predict(file: UploadFile = File(...)):
     }
 
     return result
+
+from fastapi.staticfiles import StaticFiles
+app.mount("/", StaticFiles(directory="."), name="static")

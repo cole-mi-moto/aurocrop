@@ -960,7 +960,7 @@
         }
       };
 
-      // Simulated AI analysis for demo purposes
+      // Real AI analysis using local model API
       const analyzeImage = async () => {
         if (!image) return;
         
@@ -968,32 +968,22 @@
         setError(null);
         
         try {
-          // Simulate API delay
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          
-          // Demo result - simulating a healthy tomato plant ready for harvest
-          const demoResult = {
-            isPlant: true,
-            isTomato: true,
-            developmentStage: "ripening",
-            harvestReady: true,
-            healthStatus: "healthy",
-            shelfLifeDays: 7,
-            bestByProduct: "fresh_market",
-            recommendations: [
-              "Harvest tomatoes when they show 70-80% red color for optimal flavor and shelf life",
-              "Handle fruits carefully to avoid bruising - bruised tomatoes reduce shelf life by 50%",
-              "Store at room temperature (18-21°C) away from direct sunlight for maximum freshness",
-              "Consider connecting with local fresh markets through SACCO networks for better prices"
-            ],
-            pestOrDisease: "none",
-            confidence: 92,
-            summary: "Healthy tomato plant in the ripening stage with fruits showing good color development and no visible signs of disease or pest damage."
-          };
-          
-          setResult(demoResult);
+          const formData = new FormData();
+          formData.append('file', image);
+
+          const response = await fetch('http://127.0.0.1:8000/predict', {
+            method: 'POST',
+            body: formData,
+          });
+
+          if (!response.ok) {
+            throw new Error(`API error: ${response.status}`);
+          }
+
+          const data = await response.json();
+          setResult(data);
         } catch (err) {
-          setError('Failed to analyze image. Please try again.');
+          setError('Failed to analyze image. Please ensure the backend API is running.');
           console.error(err);
         } finally {
           setAnalyzing(false);
