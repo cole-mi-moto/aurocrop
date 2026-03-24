@@ -34,8 +34,7 @@ MonoBehaviour:
     m_Name: Meta
     m_Url: https://npm.developer.oculus.com
     m_Scopes:
-    - com.meta
-    - com.oculus
+    - com.meta.xr
     m_IsDefault: 0
     m_Capabilities: 0
     m_ConfigSource: 4

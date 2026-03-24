@@ -9,6 +9,7 @@ EditorBuildSettings:
     path: Assets/Scenes/AuroCropMain.unity
     guid: bf5f7ad89ee5765448abe2e6ff2aef59
   m_configObjects:
+    Unity.XR.Oculus.Settings: {fileID: 11400000, guid: 71a257dbd09f61b43acd9d777e9b4d77, type: 2}
     UnityEditor.XR.ARCore.ARCoreSettings: {fileID: 11400000, guid: 0499f761f34c5a647883d14118f1bd51, type: 2}
     com.unity.xr.arfoundation.simulation_settings: {fileID: 11400000, guid: 3f2ad67485ad296458a9edf3a6e00104, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: b52c957be61555d409f6caeec188537c, type: 2}

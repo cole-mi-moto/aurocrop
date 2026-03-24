@@ -1,14 +1,15 @@
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
 using TMPro;
 
 /// <summary>
 /// Programmatically builds the entire AuroCrop scene: OVR camera rig, passthrough,
-/// manager GameObject, and full results UI panel with all references wired.
-/// Usage: Unity.exe -batchmode -executeMethod SceneBuilder.BuildScene -projectPath <path> -quit
+/// manager GameObject, EventSystem, and full results UI panel with all references wired.
+/// Usage: Unity.exe -batchmode -executeMethod SceneBuilder.BuildScene -projectPath [path] -quit
 /// </summary>
 public static class SceneBuilder
 {
@@ -17,10 +18,9 @@ public static class SceneBuilder
     {
         Debug.Log("[SceneBuilder] Starting scene construction...");
 
-        // Create a new empty scene
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-        // Add a directional light (without default camera)
+        // Directional light
         var lightGo = new GameObject("Directional Light");
         var light = lightGo.AddComponent<Light>();
         light.type = LightType.Directional;
@@ -28,12 +28,17 @@ public static class SceneBuilder
         lightGo.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
 
         // ═══════════════════════════════════════════
-        // Step 9: OVR Camera Rig
+        // OVR Camera Rig
         // ═══════════════════════════════════════════
         GameObject ovrCameraRig = CreateOVRCameraRig();
 
         // ═══════════════════════════════════════════
-        // Step 11: Manager GameObject
+        // EventSystem with OVRInputModule
+        // ═══════════════════════════════════════════
+        CreateEventSystem(ovrCameraRig);
+
+        // ═══════════════════════════════════════════
+        // Manager GameObject
         // ═══════════════════════════════════════════
         var managerGo = new GameObject("AuroCropManager");
         var auroCropManager = managerGo.AddComponent<AuroCropManager>();
@@ -41,14 +46,14 @@ public static class SceneBuilder
         var cameraCapture = managerGo.AddComponent<CameraCapture>();
 
         // ═══════════════════════════════════════════
-        // Steps 12-13: Results UI Panel
+        // Results UI Panel
         // ═══════════════════════════════════════════
         UIManager uiManager = CreateResultsUI();
 
         // ═══════════════════════════════════════════
-        // Wire all references (Step 13-14)
+        // Wire all references
         // ═══════════════════════════════════════════
-        WireReferences(auroCropManager, apiClient, cameraCapture, uiManager);
+        WireReferences(auroCropManager, apiClient, cameraCapture, uiManager, ovrCameraRig);
 
         // ═══════════════════════════════════════════
         // Save the scene
@@ -58,23 +63,21 @@ public static class SceneBuilder
             AssetDatabase.CreateFolder("Assets", "Scenes");
 
         EditorSceneManager.SaveScene(scene, scenePath);
-        Debug.Log($"[SceneBuilder] ✅ Scene saved to {scenePath}");
+        Debug.Log($"[SceneBuilder] Scene saved to {scenePath}");
 
-        // Add scene to Build Settings
         var sceneList = new EditorBuildSettingsScene[]
         {
             new EditorBuildSettingsScene(scenePath, true)
         };
         EditorBuildSettings.scenes = sceneList;
-        Debug.Log("[SceneBuilder] ✅ Scene added to Build Settings.");
+        Debug.Log("[SceneBuilder] Scene added to Build Settings.");
     }
 
     // ─────────────────────────────────────────────────────────
-    // OVR Camera Rig setup (Steps 9-10)
+    // OVR Camera Rig setup
     // ─────────────────────────────────────────────────────────
     private static GameObject CreateOVRCameraRig()
     {
-        // Try to find and instantiate the OVRCameraRig prefab from Meta XR SDK
         GameObject ovrRig = null;
         string[] guids = AssetDatabase.FindAssets("OVRCameraRig t:Prefab");
 
@@ -87,67 +90,37 @@ public static class SceneBuilder
         }
         else
         {
-            // Fallback: create a basic camera rig manually
-            Debug.LogWarning("[SceneBuilder] OVRCameraRig prefab not found. " +
-                             "Creating basic camera setup. Install Meta XR SDK and re-run.");
-            ovrRig = new GameObject("OVRCameraRig");
-
-            // Create tracking space hierarchy
-            var trackingSpace = new GameObject("TrackingSpace");
-            trackingSpace.transform.SetParent(ovrRig.transform);
-
-            var centerEye = new GameObject("CenterEyeAnchor");
-            centerEye.transform.SetParent(trackingSpace.transform);
-            var cam = centerEye.AddComponent<Camera>();
-            cam.tag = "MainCamera";
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0, 0, 0, 0);
-
-            var leftEye = new GameObject("LeftEyeAnchor");
-            leftEye.transform.SetParent(trackingSpace.transform);
-
-            var rightEye = new GameObject("RightEyeAnchor");
-            rightEye.transform.SetParent(trackingSpace.transform);
-
-            var leftHand = new GameObject("LeftHandAnchor");
-            leftHand.transform.SetParent(trackingSpace.transform);
-
-            var rightHand = new GameObject("RightHandAnchor");
-            rightHand.transform.SetParent(trackingSpace.transform);
-
+            Debug.LogError("[SceneBuilder] OVRCameraRig prefab not found! " +
+                           "Install Meta XR SDK (com.meta.xr.sdk.core) and re-run. " +
+                           "Creating manual fallback...");
+            ovrRig = CreateManualCameraRig();
             return ovrRig;
         }
 
-        // Configure OVRManager if it exists
+        // Configure OVRManager
         var ovrManager = ovrRig.GetComponent("OVRManager");
         if (ovrManager != null)
         {
             var so = new SerializedObject(ovrManager);
 
-            // Tracking Origin Type → Floor Level
             var trackingProp = so.FindProperty("_trackingOriginType");
             if (trackingProp != null)
                 trackingProp.enumValueIndex = 1; // FloorLevel
 
-            // Passthrough Support → Required
             var passthroughProp = so.FindProperty("requestPassthroughSupport");
             if (passthroughProp != null)
                 passthroughProp.enumValueIndex = 1; // Required
 
-            // Insight Passthrough → Enabled
             var insightProp = so.FindProperty("isInsightPassthroughEnabled");
             if (insightProp != null)
                 insightProp.boolValue = true;
 
             so.ApplyModifiedProperties();
-            Debug.Log("[SceneBuilder] ✅ OVRManager configured.");
+            Debug.Log("[SceneBuilder] OVRManager configured.");
         }
 
-        // Step 10: Add OVRPassthroughLayer
-        var passthroughLayerType = System.Type.GetType("OVRPassthroughLayer, Assembly-CSharp");
-        if (passthroughLayerType == null)
-            passthroughLayerType = FindTypeInAllAssemblies("OVRPassthroughLayer");
-
+        // Add OVRPassthroughLayer (Underlay)
+        var passthroughLayerType = FindTypeInAllAssemblies("OVRPassthroughLayer");
         if (passthroughLayerType != null)
         {
             var ptLayer = ovrRig.GetComponent(passthroughLayerType);
@@ -155,19 +128,16 @@ public static class SceneBuilder
                 ptLayer = ovrRig.AddComponent(passthroughLayerType);
 
             var ptSo = new SerializedObject(ptLayer);
-
-            // Placement → Underlay (enum index 0 is usually Underlay)
             var placementProp = ptSo.FindProperty("overlayType");
             if (placementProp != null)
                 placementProp.enumValueIndex = 0; // Underlay
 
             ptSo.ApplyModifiedProperties();
-            Debug.Log("[SceneBuilder] ✅ OVRPassthroughLayer added (Underlay).");
+            Debug.Log("[SceneBuilder] OVRPassthroughLayer added (Underlay).");
         }
         else
         {
-            Debug.LogWarning("[SceneBuilder] OVRPassthroughLayer type not found. " +
-                             "Install Meta XR SDK and re-run.");
+            Debug.LogWarning("[SceneBuilder] OVRPassthroughLayer type not found.");
         }
 
         // Configure CenterEyeAnchor camera
@@ -178,23 +148,116 @@ public static class SceneBuilder
             if (camera != null)
             {
                 camera.clearFlags = CameraClearFlags.SolidColor;
-                camera.backgroundColor = new Color(0, 0, 0, 0); // Transparent black for passthrough
-                Debug.Log("[SceneBuilder] ✅ CenterEyeAnchor camera configured.");
+                camera.backgroundColor = new Color(0, 0, 0, 0);
+                Debug.Log("[SceneBuilder] CenterEyeAnchor camera configured.");
             }
         }
 
-        // Add OVRControllerPrefab for controller visualization (renders controller models)
         AddControllerVisuals(ovrRig);
+        return ovrRig;
+    }
+
+    private static GameObject CreateManualCameraRig()
+    {
+        var ovrRig = new GameObject("OVRCameraRig");
+
+        // Try to add OVRManager
+        var ovrManagerType = FindTypeInAllAssemblies("OVRManager");
+        if (ovrManagerType != null)
+        {
+            var mgr = ovrRig.AddComponent(ovrManagerType);
+            var so = new SerializedObject(mgr);
+
+            var trackingProp = so.FindProperty("_trackingOriginType");
+            if (trackingProp != null) trackingProp.enumValueIndex = 1;
+
+            var passthroughProp = so.FindProperty("requestPassthroughSupport");
+            if (passthroughProp != null) passthroughProp.enumValueIndex = 1;
+
+            var insightProp = so.FindProperty("isInsightPassthroughEnabled");
+            if (insightProp != null) insightProp.boolValue = true;
+
+            so.ApplyModifiedProperties();
+        }
+
+        // Try to add OVRPassthroughLayer
+        var ptLayerType = FindTypeInAllAssemblies("OVRPassthroughLayer");
+        if (ptLayerType != null)
+        {
+            var ptLayer = ovrRig.AddComponent(ptLayerType);
+            var ptSo = new SerializedObject(ptLayer);
+            var placementProp = ptSo.FindProperty("overlayType");
+            if (placementProp != null) placementProp.enumValueIndex = 0;
+            ptSo.ApplyModifiedProperties();
+        }
+
+        var trackingSpace = new GameObject("TrackingSpace");
+        trackingSpace.transform.SetParent(ovrRig.transform);
+
+        var centerEye = new GameObject("CenterEyeAnchor");
+        centerEye.transform.SetParent(trackingSpace.transform);
+        var cam = centerEye.AddComponent<Camera>();
+        cam.tag = "MainCamera";
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0, 0, 0, 0);
+
+        var leftEye = new GameObject("LeftEyeAnchor");
+        leftEye.transform.SetParent(trackingSpace.transform);
+
+        var rightEye = new GameObject("RightEyeAnchor");
+        rightEye.transform.SetParent(trackingSpace.transform);
+
+        var leftHand = new GameObject("LeftHandAnchor");
+        leftHand.transform.SetParent(trackingSpace.transform);
+
+        var rightHand = new GameObject("RightHandAnchor");
+        rightHand.transform.SetParent(trackingSpace.transform);
 
         return ovrRig;
     }
 
     // ─────────────────────────────────────────────────────────
-    // Controller Visuals — OVRControllerPrefab under hand anchors
+    // EventSystem with OVRInputModule
+    // ─────────────────────────────────────────────────────────
+    private static void CreateEventSystem(GameObject ovrCameraRig)
+    {
+        var eventSystemGo = new GameObject("EventSystem");
+        eventSystemGo.AddComponent<EventSystem>();
+
+        // Try OVRInputModule first, fall back to StandaloneInputModule
+        var ovrInputModuleType = FindTypeInAllAssemblies("OVRInputModule");
+        if (ovrInputModuleType != null)
+        {
+            var inputModule = eventSystemGo.AddComponent(ovrInputModuleType);
+
+            // Wire rayTransform to RightHandAnchor
+            var rightHand = ovrCameraRig.transform.Find("TrackingSpace/RightHandAnchor");
+            if (rightHand != null)
+            {
+                var so = new SerializedObject(inputModule);
+                var rayTransformProp = so.FindProperty("m_RayTransform");
+                if (rayTransformProp == null)
+                    rayTransformProp = so.FindProperty("rayTransform");
+                if (rayTransformProp != null)
+                {
+                    rayTransformProp.objectReferenceValue = rightHand;
+                    so.ApplyModifiedProperties();
+                }
+            }
+            Debug.Log("[SceneBuilder] EventSystem created with OVRInputModule.");
+        }
+        else
+        {
+            eventSystemGo.AddComponent<StandaloneInputModule>();
+            Debug.LogWarning("[SceneBuilder] OVRInputModule not found — using StandaloneInputModule fallback.");
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────
+    // Controller Visuals
     // ─────────────────────────────────────────────────────────
     private static void AddControllerVisuals(GameObject ovrRig)
     {
-        // Try to find and instantiate OVRControllerPrefab for each hand
         string[] prefabGuids = AssetDatabase.FindAssets("OVRControllerPrefab t:Prefab");
         if (prefabGuids.Length == 0)
         {
@@ -206,7 +269,6 @@ public static class SceneBuilder
         var controllerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
         if (controllerPrefab == null) return;
 
-        // Right hand controller visual
         var rightHand = ovrRig.transform.Find("TrackingSpace/RightHandAnchor");
         if (rightHand != null)
         {
@@ -216,20 +278,17 @@ public static class SceneBuilder
             rightCtrl.transform.localPosition = Vector3.zero;
             rightCtrl.transform.localRotation = Quaternion.identity;
 
-            // Try to set the controller type to RTouch via serialized property
             var ctrlComp = rightCtrl.GetComponent("OVRControllerHelper");
             if (ctrlComp != null)
             {
                 var so = new SerializedObject(ctrlComp);
                 var controllerProp = so.FindProperty("m_controller");
-                if (controllerProp != null)
-                    controllerProp.enumValueIndex = 1; // RTouch
+                if (controllerProp != null) controllerProp.enumValueIndex = 1; // RTouch
                 so.ApplyModifiedProperties();
             }
-            Debug.Log("[SceneBuilder] ✅ Right controller visual added.");
+            Debug.Log("[SceneBuilder] Right controller visual added.");
         }
 
-        // Left hand controller visual
         var leftHand = ovrRig.transform.Find("TrackingSpace/LeftHandAnchor");
         if (leftHand != null)
         {
@@ -244,26 +303,37 @@ public static class SceneBuilder
             {
                 var so = new SerializedObject(ctrlComp);
                 var controllerProp = so.FindProperty("m_controller");
-                if (controllerProp != null)
-                    controllerProp.enumValueIndex = 0; // LTouch
+                if (controllerProp != null) controllerProp.enumValueIndex = 0; // LTouch
                 so.ApplyModifiedProperties();
             }
-            Debug.Log("[SceneBuilder] ✅ Left controller visual added.");
+            Debug.Log("[SceneBuilder] Left controller visual added.");
         }
     }
 
     // ─────────────────────────────────────────────────────────
-    // Results UI (Steps 12-13)
+    // Results UI
     // ─────────────────────────────────────────────────────────
     private static UIManager CreateResultsUI()
     {
-        // === Canvas (World Space) — sortingOrder=100 for passthrough visibility ===
-        var canvasGo = new GameObject("Canvas");
+        // === Canvas (World Space) ===
+        var canvasGo = new GameObject("ResultsCanvas");
         var canvas = canvasGo.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = 100;
         canvasGo.AddComponent<CanvasScaler>();
-        canvasGo.AddComponent<GraphicRaycaster>();
+
+        // Use OVRRaycaster instead of GraphicRaycaster for controller interaction
+        var ovrRaycasterType = FindTypeInAllAssemblies("OVRRaycaster");
+        if (ovrRaycasterType != null)
+        {
+            canvasGo.AddComponent(ovrRaycasterType);
+            Debug.Log("[SceneBuilder] OVRRaycaster added to Canvas.");
+        }
+        else
+        {
+            canvasGo.AddComponent<GraphicRaycaster>();
+            Debug.LogWarning("[SceneBuilder] OVRRaycaster not found — using GraphicRaycaster fallback.");
+        }
 
         var canvasRect = canvasGo.GetComponent<RectTransform>();
         canvasRect.sizeDelta = new Vector2(800, 600);
@@ -272,12 +342,11 @@ public static class SceneBuilder
 
         // === ResultsPanel ===
         var panelGo = CreateUIElement<Image>("ResultsPanel", canvasGo.transform);
-        // Alpha=1.0 (fully opaque) — critical for Quest passthrough visibility
         panelGo.GetComponent<Image>().color = new Color(31f / 255f, 41f / 255f, 55f / 255f, 1f);
         var panelRect = panelGo.GetComponent<RectTransform>();
         StretchToParent(panelRect);
         panelRect.offsetMin = new Vector2(20, 20);
-        panelRect.offsetMax = new Vector2(-20, -60); // Leave space at top for StatusText
+        panelRect.offsetMax = new Vector2(-20, -60);
 
         // === TitleText ===
         var titleText = CreateTMPText("TitleText", panelGo.transform,
@@ -287,7 +356,7 @@ public static class SceneBuilder
         titleRect.offsetMin = new Vector2(10, 0);
         titleRect.offsetMax = new Vector2(-10, -5);
 
-        // === StageIndicator (small color box) ===
+        // === StageIndicator ===
         var indicatorGo = CreateUIElement<Image>("StageIndicator", panelGo.transform);
         var indicatorRect = indicatorGo.GetComponent<RectTransform>();
         indicatorRect.anchorMin = new Vector2(0.9f, 0.88f);
@@ -314,7 +383,7 @@ public static class SceneBuilder
 
         // === ConfidenceText ===
         var confText = CreateTMPText("ConfidenceText", panelGo.transform,
-            "Confidence: ...", 24, new Color(0.7f, 0.7f, 0.7f), TextAlignmentOptions.Right);
+            "Confidence: ...", 24, new Color(0.7f, 0.7f, 0.7f, 1f), TextAlignmentOptions.Right);
         var confRect = confText.GetComponent<RectTransform>();
         SetAnchors(confRect, 0, 0.40f, 1, 0.53f);
         confRect.offsetMin = new Vector2(10, 0);
@@ -322,22 +391,22 @@ public static class SceneBuilder
 
         // === ShelfLifeText ===
         var shelfText = CreateTMPText("ShelfLifeText", panelGo.transform,
-            "Shelf Life: ...", 24, new Color(0.7f, 0.7f, 0.7f), TextAlignmentOptions.Right);
+            "Shelf Life: ...", 24, new Color(0.7f, 0.7f, 0.7f, 1f), TextAlignmentOptions.Right);
         var shelfRect = shelfText.GetComponent<RectTransform>();
         SetAnchors(shelfRect, 0, 0.28f, 1, 0.40f);
         shelfRect.offsetMin = new Vector2(10, 0);
         shelfRect.offsetMax = new Vector2(-20, 0);
 
-        // === RecommendText (multi-line area at bottom) ===
+        // === RecommendText ===
         var recText = CreateTMPText("RecommendText", panelGo.transform,
-            "", 22, new Color(0.85f, 0.85f, 0.85f), TextAlignmentOptions.Center);
+            "", 22, new Color(0.85f, 0.85f, 0.85f, 1f), TextAlignmentOptions.Center);
         recText.textWrappingMode = TextWrappingModes.Normal;
         var recRect = recText.GetComponent<RectTransform>();
         SetAnchors(recRect, 0, 0.10f, 1, 0.28f);
         recRect.offsetMin = new Vector2(15, 5);
         recRect.offsetMax = new Vector2(-15, 0);
 
-        // === SummaryText (below recommendations) ===
+        // === SummaryText ===
         var summaryText = CreateTMPText("SummaryText", panelGo.transform,
             "", 20, new Color(0.7f, 0.7f, 0.7f, 1f), TextAlignmentOptions.Center);
         summaryText.textWrappingMode = TextWrappingModes.Normal;
@@ -346,7 +415,7 @@ public static class SceneBuilder
         summaryRect.offsetMin = new Vector2(15, 0);
         summaryRect.offsetMax = new Vector2(-15, 0);
 
-        // === StatusText (outside ResultsPanel, top of canvas) ===
+        // === StatusText (top of canvas, outside panel) ===
         var statusText = CreateTMPText("StatusText", canvasGo.transform,
             "Ready", 24, Color.white, TextAlignmentOptions.Center);
         var statusRect = statusText.GetComponent<RectTransform>();
@@ -355,12 +424,12 @@ public static class SceneBuilder
         statusRect.offsetMin = new Vector2(10, 0);
         statusRect.offsetMax = new Vector2(-10, -5);
 
-        // === UIController (empty child with UIManager script) ===
+        // === UIController with UIManager ===
         var uiControllerGo = new GameObject("UIController");
         uiControllerGo.transform.SetParent(canvasGo.transform, false);
         var uiManager = uiControllerGo.AddComponent<UIManager>();
 
-        // Wire UI references into UIManager
+        // Wire UI references
         uiManager.resultsCanvas = canvas;
         uiManager.resultsPanel = panelGo;
         uiManager.statusText = statusText;
@@ -374,24 +443,36 @@ public static class SceneBuilder
         uiManager.stageIndicator = indicatorGo.GetComponent<Image>();
         uiManager.panelBackground = panelGo.GetComponent<Image>();
 
-        Debug.Log("[SceneBuilder] ✅ Results UI created and wired.");
+        Debug.Log("[SceneBuilder] Results UI created and wired.");
         return uiManager;
     }
 
     // ─────────────────────────────────────────────────────────
-    // Wire cross-component references (Step 13-14)
+    // Wire cross-component references
     // ─────────────────────────────────────────────────────────
     private static void WireReferences(
         AuroCropManager manager,
         APIClient apiClient,
         CameraCapture cameraCapture,
-        UIManager uiManager)
+        UIManager uiManager,
+        GameObject ovrCameraRig)
     {
         manager.cameraCapture = cameraCapture;
         manager.apiClient = apiClient;
         manager.uiManager = uiManager;
 
-        Debug.Log("[SceneBuilder] ✅ All cross-component references wired.");
+        // Wire hand anchors from the camera rig
+        var rightHand = ovrCameraRig.transform.Find("TrackingSpace/RightHandAnchor");
+        var leftHand  = ovrCameraRig.transform.Find("TrackingSpace/LeftHandAnchor");
+
+        if (rightHand != null) manager.rightHandAnchor = rightHand;
+        if (leftHand  != null) manager.leftHandAnchor  = leftHand;
+
+        if (rightHand == null || leftHand == null)
+            Debug.LogWarning("[SceneBuilder] Could not find hand anchors in OVRCameraRig. " +
+                             "Wire them manually in the Inspector.");
+
+        Debug.Log("[SceneBuilder] All cross-component references wired.");
     }
 
     // ═══════════════════════════════════════════════

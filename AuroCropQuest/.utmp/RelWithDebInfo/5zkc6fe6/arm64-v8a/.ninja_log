@@ -1,12 +1,23 @@
 # ninja log v5
+12	1985	7960697363649531	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	98d2d8d9bad54f54
 95	327	7960697347173515	FramePacing/CMakeFiles/swappywrapper.dir/UnitySwappyWrapper.cpp.o	1c5221bda5b2d33a
+21	1596	7960697359752784	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	e3cb6ee15de0ebb
+80	1586	7960697359687375	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	6096979eb2c0a3bd
 329	565	7960697349090957	E:/aurocrop/AuroCropQuest/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/5zkc6fe6/obj/arm64-v8a/libswappywrapper.so	c59708a631e0c53d
 43	1500	7960697358828085	GameActivity/CMakeFiles/game.dir/UGAInputKeyEvent.cpp.o	85cb9036b330b0bc
+67	1743	7960697361235064	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	3d1a355e978c3dba
 1	1511	7960697358904115	GameActivity/CMakeFiles/game.dir/UGAConfiguration.cpp.o	b305df0748fdd4ac
 33	1520	7960697359001651	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	ad38f3ad10211f7c
-80	1586	7960697359687375	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	6096979eb2c0a3bd
-21	1596	7960697359752784	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	e3cb6ee15de0ebb
-67	1743	7960697361235064	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	3d1a355e978c3dba
 54	1879	7960697362631743	GameActivity/CMakeFiles/game.dir/UGAInput.cpp.o	c9c5b622e4ab908e
-12	1985	7960697363649531	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	98d2d8d9bad54f54
 1985	2123	7960697365009656	E:/aurocrop/AuroCropQuest/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/5zkc6fe6/obj/arm64-v8a/libgame.so	4dcd9bbcc27ab00a
+111	421	7960761504450825	FramePacing/CMakeFiles/swappywrapper.dir/UnitySwappyWrapper.cpp.o	1c5221bda5b2d33a
+422	679	7960761506760103	E:/aurocrop/AuroCropQuest/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/5zkc6fe6/obj/arm64-v8a/libswappywrapper.so	c59708a631e0c53d
+37	1647	7960761516709929	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	ad38f3ad10211f7c
+7	1659	7960761516771220	GameActivity/CMakeFiles/game.dir/UGAConfiguration.cpp.o	b305df0748fdd4ac
+63	1672	7960761516962332	GameActivity/CMakeFiles/game.dir/UGAInputKeyEvent.cpp.o	85cb9036b330b0bc
+17	1707	7960761517285696	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	e3cb6ee15de0ebb
+76	1842	7960761518530530	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	6096979eb2c0a3bd
+90	1939	7960761519632812	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	3d1a355e978c3dba
+49	2071	7960761520947972	GameActivity/CMakeFiles/game.dir/UGAInput.cpp.o	c9c5b622e4ab908e
+27	2197	7960761522191131	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	98d2d8d9bad54f54
+2198	2382	7960761523945454	E:/aurocrop/AuroCropQuest/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/5zkc6fe6/obj/arm64-v8a/libgame.so	4dcd9bbcc27ab00a

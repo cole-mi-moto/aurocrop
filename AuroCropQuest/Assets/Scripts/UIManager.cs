@@ -7,19 +7,20 @@ using TMPro;
 /// <summary>
 /// Manages all in-world UI for AuroCrop Quest 3.
 ///
-/// PASSTHROUGH FIX: All colors use alpha=1.0 because the Quest compositor uses
-/// the rendered alpha channel to blend with passthrough. Alpha=0 shows passthrough,
-/// alpha=1 shows rendered content. Any alpha < 1 causes passthrough bleed-through.
-///
-/// Scan boxes   — two independent world-space LineRenderer rectangles, one per hand.
-/// Preview      — a world-space Quad floating beside the results panel.
-/// Splash       — immersive welcome screen with particle effects and animations.
-/// Results      — uses the existing Inspector-assigned GameObjects/texts.
+/// CRITICAL PASSTHROUGH RULE:
+/// The Quest compositor uses rendered alpha to blend with passthrough.
+///   alpha = 0 → fully transparent, shows passthrough (room)
+///   alpha = 1 → fully opaque, shows rendered content
+/// Therefore:
+///   - ALL colors must have alpha = 1.0
+///   - NEVER use CanvasGroup.alpha for fading (it multiplies all child alphas)
+///   - Visual fades must use RGB dimming or scale animation
+///   - All materials need ZTest Always + ZWrite On + renderQueue 3100
 /// </summary>
 public class UIManager : MonoBehaviour
 {
-    // ── Inspector refs ────────────────────────────────────────────────────
-    [Header("UI Panel References (assign in Inspector)")]
+    // ── Inspector refs (wired by SceneBuilder) ────────────────────────────
+    [Header("UI Panel References")]
     public Canvas     resultsCanvas;
     public GameObject resultsPanel;
 
@@ -39,27 +40,27 @@ public class UIManager : MonoBehaviour
 
     [Header("Placement")]
     public float panelDistance = 1.5f;
-    public float heightOffset  = -0.2f;
+    public float heightOffset  = -0.1f;
 
-    // ── Colours — ALL alpha=1.0 for passthrough compositor ───────────────
+    // ── Colours — ALL alpha=1.0 ───────────────────────────────────────────
     private static readonly Color ColourGreen    = new Color(0.52f, 0.80f, 0.09f, 1f);
     private static readonly Color ColourAmber    = new Color(0.98f, 0.75f, 0.15f, 1f);
     private static readonly Color ColourRed      = new Color(0.94f, 0.27f, 0.27f, 1f);
-    private static readonly Color ColourDarkBg   = new Color(0.06f, 0.09f, 0.12f, 1f);
-    private static readonly Color ColourCardBg   = new Color(0.10f, 0.14f, 0.18f, 1f);
+    private static readonly Color ColourDarkBg   = new Color(0.05f, 0.07f, 0.10f, 1f);
+    private static readonly Color ColourCardBg   = new Color(0.09f, 0.12f, 0.16f, 1f);
     private static readonly Color ColourWhite    = Color.white;
-    private static readonly Color ColourGrey     = new Color(0.70f, 0.70f, 0.70f, 1f);
+    private static readonly Color ColourGrey     = new Color(0.65f, 0.65f, 0.65f, 1f);
+    private static readonly Color ColourDimGreen = new Color(0.26f, 0.40f, 0.05f, 1f);
 
     // ── Runtime objects ───────────────────────────────────────────────────
-    private Transform  _playerCamera;
+    private Transform _playerCamera;
 
-    // Scan boxes
+    // Scan boxes + lasers
     private ScanBoxRenderer _rightBox;
     private ScanBoxRenderer _leftBox;
-
-    // Laser pointers
-    private LineRenderer _rightLaser;
-    private LineRenderer _leftLaser;
+    private LineRenderer    _rightLaser;
+    private LineRenderer    _leftLaser;
+    private bool            _scanBoxesVisible = false;
 
     // Preview
     private GameObject _previewQuad;
@@ -71,22 +72,24 @@ public class UIManager : MonoBehaviour
     private TextMeshProUGUI _processingText;
     private float           _processingDots = 0f;
 
-    // Splash — dedicated world-space Canvas for immersive welcome
+    // Splash
     private GameObject      _splashRoot;
-    private CanvasGroup     _splashCanvasGroup;
     private TextMeshProUGUI _splashConnText;
+    private Image           _splashConnDot;
     private ParticleSystem  _ambientParticles;
     private Coroutine       _splashAnimCoroutine;
 
-    // ─────────────────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // INIT
+    // ══════════════════════════════════════════════════════════════════════
 
     /// <summary>
-    /// Creates a material that renders ON TOP of Quest 3 passthrough.
-    /// Forces alpha=1.0 so the compositor shows rendered content, not passthrough.
+    /// Creates a material that renders ON TOP of passthrough.
+    /// alpha=1, ZTest Always, ZWrite On, renderQueue 3100.
     /// </summary>
     private static Material CreatePassthroughMaterial(Color color)
     {
-        color.a = 1f; // Critical: alpha=1 for passthrough visibility
+        color.a = 1f;
         var mat = new Material(Shader.Find("Sprites/Default"));
         mat.color = color;
         mat.SetInt("_ZWrite", 1);
@@ -95,35 +98,53 @@ public class UIManager : MonoBehaviour
         return mat;
     }
 
-    /// <summary>Retry finding Camera.main every frame if not yet found.</summary>
     private void EnsureCamera()
     {
+        if (_playerCamera != null) return;
+
+        // Try Camera.main first
+        _playerCamera = Camera.main?.transform;
+
+        // OVRCameraRig may not tag its camera as MainCamera immediately
         if (_playerCamera == null)
-            _playerCamera = Camera.main?.transform;
+        {
+            var centerEye = GameObject.Find("CenterEyeAnchor");
+            if (centerEye != null)
+            {
+                var cam = centerEye.GetComponent<Camera>();
+                if (cam != null) _playerCamera = cam.transform;
+                else _playerCamera = centerEye.transform;
+            }
+        }
+
+        if (_playerCamera != null)
+            Debug.Log($"[UIManager] Camera found: {_playerCamera.name}");
     }
 
     private void Start()
     {
         EnsureCamera();
 
-        // Configure canvas for passthrough rendering
-        if (resultsCanvas != null)
-        {
-            resultsCanvas.sortingOrder = 100;
-        }
+        if (resultsCanvas != null) resultsCanvas.sortingOrder = 100;
+        if (resultsPanel  != null) resultsPanel.SetActive(false);
+        SetStatus("");
 
-        if (resultsPanel != null) resultsPanel.SetActive(false);
-        SetStatus("Initializing...");
-
+        // Create scan boxes — hidden until splash finishes
         _rightBox = new ScanBoxRenderer("ScanBox_Right", ColourGreen);
         _leftBox  = new ScanBoxRenderer("ScanBox_Left",  ColourGreen);
+        _rightBox.SetVisible(false);
+        _leftBox.SetVisible(false);
 
         CreateLaserPointers();
         CreatePreviewQuad();
-        CreateImmersiveSplash();
+        BuildSplashScreen();
+
+        Debug.Log("[UIManager] Initialization complete.");
     }
 
-    // ── Laser Pointers ────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // LASER POINTERS
+    // ══════════════════════════════════════════════════════════════════════
 
     private void CreateLaserPointers()
     {
@@ -140,7 +161,7 @@ public class UIManager : MonoBehaviour
         lr.positionCount = 2;
         lr.startWidth = 0.003f;
         lr.endWidth   = 0.001f;
-        // Fade via RGB dimming, NOT alpha (alpha must stay 1.0 for passthrough)
+        // RGB dimming for fade, NOT alpha
         lr.startColor = new Color(ColourGreen.r, ColourGreen.g, ColourGreen.b, 1f);
         lr.endColor   = new Color(ColourGreen.r * 0.25f, ColourGreen.g * 0.25f, ColourGreen.b * 0.25f, 1f);
         lr.gameObject.SetActive(false);
@@ -156,13 +177,15 @@ public class UIManager : MonoBehaviour
         laser.SetPosition(1, aimPoint);
     }
 
-    // ── Scan Boxes ────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // SCAN BOXES
+    // ══════════════════════════════════════════════════════════════════════
 
-    /// <summary>Called every frame from AuroCropManager with both hand aim points.</summary>
     public void UpdateScanBox(Vector3 rightAim, Vector3 leftAim,
                               Transform rightSource, Transform leftSource,
                               Vector2 worldSize)
     {
+        if (!_scanBoxesVisible) return;
         EnsureCamera();
         if (_playerCamera == null) return;
 
@@ -178,19 +201,24 @@ public class UIManager : MonoBehaviour
 
     public void ShowScanBoxes()
     {
-        _rightBox?.SetVisible(true);  _leftBox?.SetVisible(true);
-        if (_rightLaser != null) _rightLaser.gameObject.SetActive(true);
-        if (_leftLaser  != null) _leftLaser.gameObject.SetActive(true);
+        _scanBoxesVisible = true;
+        _rightBox?.SetVisible(true);
+        _leftBox?.SetVisible(true);
+        Debug.Log("[UIManager] Scan boxes shown.");
     }
 
     public void HideScanBoxes()
     {
-        _rightBox?.SetVisible(false); _leftBox?.SetVisible(false);
+        _scanBoxesVisible = false;
+        _rightBox?.SetVisible(false);
+        _leftBox?.SetVisible(false);
         if (_rightLaser != null) _rightLaser.gameObject.SetActive(false);
         if (_leftLaser  != null) _leftLaser.gameObject.SetActive(false);
     }
 
-    // ── Preview Quad ──────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // PREVIEW QUAD + PROCESSING OVERLAY
+    // ══════════════════════════════════════════════════════════════════════
 
     private void CreatePreviewQuad()
     {
@@ -198,26 +226,18 @@ public class UIManager : MonoBehaviour
         _previewQuad.name = "AuroCropPreview";
         Object.Destroy(_previewQuad.GetComponent<MeshCollider>());
 
-        _previewMat = new Material(Shader.Find("Unlit/Texture"));
-        _previewMat.SetInt("_ZWrite", 1);
-        _previewMat.SetInt("_ZTest", (int)CompareFunction.Always);
-        _previewMat.renderQueue = 3100;
+        // Use passthrough-safe material for the preview too
+        _previewMat = CreatePassthroughMaterial(Color.white);
         _previewQuad.GetComponent<Renderer>().material = _previewMat;
         _previewQuad.SetActive(false);
 
-        CreateProcessingOverlay();
-    }
-
-    private void CreateProcessingOverlay()
-    {
+        // Processing overlay
         _processingOverlay = new GameObject("ProcessingOverlay");
-
         var backdrop = GameObject.CreatePrimitive(PrimitiveType.Quad);
         backdrop.name = "Backdrop";
         backdrop.transform.SetParent(_processingOverlay.transform, false);
         Object.Destroy(backdrop.GetComponent<MeshCollider>());
-        // Dark backdrop — alpha=1.0 for passthrough
-        backdrop.GetComponent<Renderer>().material = CreatePassthroughMaterial(new Color(0.05f, 0.05f, 0.05f));
+        backdrop.GetComponent<Renderer>().material = CreatePassthroughMaterial(new Color(0.03f, 0.03f, 0.03f));
 
         var canvasGO = new GameObject("OverlayCanvas");
         canvasGO.transform.SetParent(_processingOverlay.transform, false);
@@ -252,15 +272,18 @@ public class UIManager : MonoBehaviour
         if (_lastPreviewTex != null) Object.Destroy(_lastPreviewTex);
         _lastPreviewTex = tex;
 
+        // Apply texture to the passthrough-safe material
         _previewMat.mainTexture = tex;
 
         float aspect = (float)tex.width / tex.height;
         float height = 0.35f;
         _previewQuad.transform.localScale = new Vector3(height * aspect, height, 0.001f);
-
         PlacePreviewBesidePanel();
         _previewQuad.SetActive(true);
-        ShowProcessingOverlay(true);
+        if (_processingOverlay != null) _processingOverlay.SetActive(true);
+        _processingDots = 0f;
+
+        Debug.Log($"[UIManager] Preview shown: {tex.width}x{tex.height}");
     }
 
     private void PlacePreviewBesidePanel()
@@ -277,16 +300,15 @@ public class UIManager : MonoBehaviour
         }
         else
         {
-            Vector3 fwd = _playerCamera.forward;
-            fwd.y = 0f;
+            Vector3 fwd = _playerCamera.forward; fwd.y = 0f;
             if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
             fwd.Normalize();
-
             Vector3 pos = _playerCamera.position + fwd * panelDistance;
             pos.y = _playerCamera.position.y + heightOffset;
             _previewQuad.transform.position = pos;
-            _previewQuad.transform.LookAt(_playerCamera);
-            _previewQuad.transform.Rotate(0f, 180f, 0f);
+            Vector3 lookDir = pos - _playerCamera.position;
+            if (lookDir.sqrMagnitude > 0.001f)
+                _previewQuad.transform.rotation = Quaternion.LookRotation(lookDir);
         }
 
         if (_processingOverlay != null)
@@ -298,210 +320,195 @@ public class UIManager : MonoBehaviour
         }
     }
 
-    private void ShowProcessingOverlay(bool show)
-    {
-        if (_processingOverlay != null) _processingOverlay.SetActive(show);
-        _processingDots = 0f;
-    }
-
     private void HidePreview()
     {
         if (_previewQuad != null) _previewQuad.SetActive(false);
-        ShowProcessingOverlay(false);
+        if (_processingOverlay != null) _processingOverlay.SetActive(false);
     }
 
     // ══════════════════════════════════════════════════════════════════════
     // IMMERSIVE SPLASH SCREEN
+    //
+    // IMPORTANT: No CanvasGroup.alpha! On Quest passthrough, CanvasGroup
+    // alpha multiplies rendered alpha of all children. alpha < 1 means
+    // "show passthrough here" — the entire splash becomes transparent.
+    // We use scale animation + SetActive instead.
     // ══════════════════════════════════════════════════════════════════════
 
-    private void CreateImmersiveSplash()
+    private void BuildSplashScreen()
     {
-        // Dedicated world-space Canvas for the splash (separate from results)
         _splashRoot = new GameObject("SplashScreen");
 
         var canvas = _splashRoot.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
-        canvas.sortingOrder = 200; // Above everything
-
+        canvas.sortingOrder = 200;
         _splashRoot.AddComponent<CanvasScaler>();
-        _splashRoot.AddComponent<GraphicRaycaster>();
-
-        _splashCanvasGroup = _splashRoot.AddComponent<CanvasGroup>();
-        _splashCanvasGroup.alpha = 0f; // Start invisible for fade-in
 
         var canvasRT = _splashRoot.GetComponent<RectTransform>();
-        canvasRT.sizeDelta = new Vector2(1000, 700);
-        canvasRT.localScale = Vector3.one * 0.001f; // 1m x 0.7m in world space
+        canvasRT.sizeDelta = new Vector2(1200, 800);
+        canvasRT.localScale = Vector3.one * 0.001f;
 
-        // ── Main background ──────────────────────────────────────────
-        var bgGO = MakeChild<Image>(_splashRoot, "Background");
-        bgGO.color = ColourDarkBg;
-        StretchToFill(bgGO.GetComponent<RectTransform>());
+        // ── Full background ───────────────────────────────────────────
+        var bg = MakeChild<Image>(_splashRoot, "Background");
+        bg.color = ColourDarkBg;
+        Stretch(bg.GetComponent<RectTransform>());
 
-        // ── Accent border (green glow effect) ────────────────────────
-        var borderOuter = MakeChild<Image>(_splashRoot, "BorderOuter");
-        borderOuter.color = new Color(ColourGreen.r, ColourGreen.g, ColourGreen.b, 1f);
-        var boRT = borderOuter.GetComponent<RectTransform>();
+        // ── Green accent border ───────────────────────────────────────
+        var borderOut = MakeChild<Image>(_splashRoot, "BorderOuter");
+        borderOut.color = ColourGreen;
+        var boRT = borderOut.GetComponent<RectTransform>();
         boRT.anchorMin = Vector2.zero; boRT.anchorMax = Vector2.one;
-        boRT.offsetMin = new Vector2(-3, -3);
-        boRT.offsetMax = new Vector2(3, 3);
+        boRT.offsetMin = new Vector2(-4, -4); boRT.offsetMax = new Vector2(4, 4);
 
-        var borderInner = MakeChild<Image>(_splashRoot, "BorderInner");
-        borderInner.color = ColourDarkBg;
-        var biRT = borderInner.GetComponent<RectTransform>();
+        var borderIn = MakeChild<Image>(_splashRoot, "BorderInner");
+        borderIn.color = ColourDarkBg;
+        var biRT = borderIn.GetComponent<RectTransform>();
         biRT.anchorMin = Vector2.zero; biRT.anchorMax = Vector2.one;
-        biRT.offsetMin = new Vector2(3, 3);
-        biRT.offsetMax = new Vector2(-3, -3);
+        biRT.offsetMin = new Vector2(4, 4); biRT.offsetMax = new Vector2(-4, -4);
 
-        // ── Top accent bar ───────────────────────────────────────────
-        var accentBar = MakeChild<Image>(_splashRoot, "AccentBar");
-        accentBar.color = ColourGreen;
-        var abRT = accentBar.GetComponent<RectTransform>();
-        abRT.anchorMin = new Vector2(0.15f, 0.92f);
-        abRT.anchorMax = new Vector2(0.85f, 0.925f);
-        abRT.offsetMin = Vector2.zero; abRT.offsetMax = Vector2.zero;
+        // ── Top accent bar ────────────────────────────────────────────
+        MakeBar(_splashRoot, "TopBar", ColourGreen,
+            new Vector2(0.10f, 0.93f), new Vector2(0.90f, 0.935f));
 
-        // ── App title ────────────────────────────────────────────────
+        // ── App title ─────────────────────────────────────────────────
         AddTMP(_splashRoot, "Title", "AUROCROP",
-            80, FontStyles.Bold, ColourGreen, TextAlignmentOptions.Center,
-            new Vector2(0.05f, 0.75f), new Vector2(0.95f, 0.92f));
+            90, FontStyles.Bold, ColourGreen, TextAlignmentOptions.Center,
+            new Vector2(0.05f, 0.78f), new Vector2(0.95f, 0.93f));
 
-        // ── Subtitle ─────────────────────────────────────────────────
+        // ── Subtitle ──────────────────────────────────────────────────
         AddTMP(_splashRoot, "Subtitle", "AI-Powered Digital Agronomist",
-            30, FontStyles.Normal, ColourWhite, TextAlignmentOptions.Center,
-            new Vector2(0.1f, 0.66f), new Vector2(0.9f, 0.76f));
+            32, FontStyles.Normal, ColourWhite, TextAlignmentOptions.Center,
+            new Vector2(0.10f, 0.70f), new Vector2(0.90f, 0.79f));
 
-        // ── Tagline ──────────────────────────────────────────────────
-        AddTMP(_splashRoot, "Tagline", "Precision Crop Analysis for Tomato Farmers",
-            20, FontStyles.Italic, ColourGrey, TextAlignmentOptions.Center,
-            new Vector2(0.1f, 0.59f), new Vector2(0.9f, 0.67f));
+        // ── Tagline ───────────────────────────────────────────────────
+        AddTMP(_splashRoot, "Tagline", "Precision Crop Analysis for Ugandan Tomato Farmers",
+            22, FontStyles.Italic, ColourGrey, TextAlignmentOptions.Center,
+            new Vector2(0.10f, 0.63f), new Vector2(0.90f, 0.71f));
 
-        // ── Divider line ─────────────────────────────────────────────
-        var divider = MakeChild<Image>(_splashRoot, "Divider");
-        divider.color = new Color(ColourGreen.r * 0.5f, ColourGreen.g * 0.5f, ColourGreen.b * 0.5f, 1f);
-        var divRT = divider.GetComponent<RectTransform>();
-        divRT.anchorMin = new Vector2(0.2f, 0.575f);
-        divRT.anchorMax = new Vector2(0.8f, 0.58f);
-        divRT.offsetMin = Vector2.zero; divRT.offsetMax = Vector2.zero;
+        // ── Divider ───────────────────────────────────────────────────
+        MakeBar(_splashRoot, "Divider1", ColourDimGreen,
+            new Vector2(0.15f, 0.615f), new Vector2(0.85f, 0.62f));
 
-        // ── How it works label ───────────────────────────────────────
+        // ── "HOW IT WORKS" ────────────────────────────────────────────
         AddTMP(_splashRoot, "HowLabel", "HOW IT WORKS",
-            18, FontStyles.Bold, ColourGreen, TextAlignmentOptions.Center,
-            new Vector2(0.3f, 0.51f), new Vector2(0.7f, 0.575f));
+            20, FontStyles.Bold, ColourGreen, TextAlignmentOptions.Center,
+            new Vector2(0.30f, 0.56f), new Vector2(0.70f, 0.615f));
 
-        // ── Instruction Step Cards ───────────────────────────────────
-        CreateStepCard(_splashRoot, "Step1",
-            new Vector2(0.04f, 0.23f), new Vector2(0.34f, 0.51f),
-            "1", "AIM", "Point your controller\nat any plant nearby");
+        // ── Step cards ────────────────────────────────────────────────
+        CreateStepCard(_splashRoot,
+            new Vector2(0.04f, 0.27f), new Vector2(0.34f, 0.56f),
+            "1", "AIM", "Point your controller\nat any tomato plant");
 
-        CreateStepCard(_splashRoot, "Step2",
-            new Vector2(0.35f, 0.23f), new Vector2(0.65f, 0.51f),
+        CreateStepCard(_splashRoot,
+            new Vector2(0.35f, 0.27f), new Vector2(0.65f, 0.56f),
             "2", "SCAN", "Pull the trigger\nto capture an image");
 
-        CreateStepCard(_splashRoot, "Step3",
-            new Vector2(0.66f, 0.23f), new Vector2(0.96f, 0.51f),
-            "3", "ANALYZE", "Get instant AI\ncrop analysis results");
+        CreateStepCard(_splashRoot,
+            new Vector2(0.66f, 0.27f), new Vector2(0.96f, 0.56f),
+            "3", "RESULTS", "Get instant AI\ncrop analysis");
 
-        // ── Bottom divider ───────────────────────────────────────────
-        var divider2 = MakeChild<Image>(_splashRoot, "Divider2");
-        divider2.color = new Color(ColourGreen.r * 0.3f, ColourGreen.g * 0.3f, ColourGreen.b * 0.3f, 1f);
-        var div2RT = divider2.GetComponent<RectTransform>();
-        div2RT.anchorMin = new Vector2(0.1f, 0.21f);
-        div2RT.anchorMax = new Vector2(0.9f, 0.215f);
-        div2RT.offsetMin = Vector2.zero; div2RT.offsetMax = Vector2.zero;
+        // ── Lower divider ─────────────────────────────────────────────
+        MakeBar(_splashRoot, "Divider2",
+            new Color(ColourGreen.r * 0.3f, ColourGreen.g * 0.3f, ColourGreen.b * 0.3f, 1f),
+            new Vector2(0.10f, 0.245f), new Vector2(0.90f, 0.25f));
 
-        // ── Connection status ────────────────────────────────────────
-        var connGO = new GameObject("ConnStatus");
-        connGO.transform.SetParent(_splashRoot.transform, false);
-        connGO.AddComponent<RectTransform>();
-        _splashConnText = connGO.AddComponent<TextMeshProUGUI>();
-        _splashConnText.text = "Connecting to backend...";
-        _splashConnText.fontSize = 20;
-        _splashConnText.fontStyle = FontStyles.Normal;
+        // ── Connection status ─────────────────────────────────────────
+        var connRow = new GameObject("ConnStatus");
+        connRow.transform.SetParent(_splashRoot.transform, false);
+        var connRowRT = connRow.AddComponent<RectTransform>();
+        connRowRT.anchorMin = new Vector2(0.15f, 0.15f);
+        connRowRT.anchorMax = new Vector2(0.85f, 0.245f);
+        connRowRT.offsetMin = Vector2.zero; connRowRT.offsetMax = Vector2.zero;
+
+        var dotGO = new GameObject("Dot");
+        dotGO.transform.SetParent(connRow.transform, false);
+        _splashConnDot = dotGO.AddComponent<Image>();
+        _splashConnDot.color = ColourAmber;
+        var dotRT = dotGO.GetComponent<RectTransform>();
+        dotRT.anchorMin = new Vector2(0.35f, 0.35f);
+        dotRT.anchorMax = new Vector2(0.38f, 0.65f);
+        dotRT.offsetMin = Vector2.zero; dotRT.offsetMax = Vector2.zero;
+
+        var connTextGO = new GameObject("Text");
+        connTextGO.transform.SetParent(connRow.transform, false);
+        _splashConnText = connTextGO.AddComponent<TextMeshProUGUI>();
+        _splashConnText.text = "  Connecting to backend...";
+        _splashConnText.fontSize = 22;
         _splashConnText.color = ColourAmber;
-        _splashConnText.alignment = TextAlignmentOptions.Center;
-        var connRT = _splashConnText.GetComponent<RectTransform>();
-        connRT.anchorMin = new Vector2(0.1f, 0.12f);
-        connRT.anchorMax = new Vector2(0.9f, 0.21f);
-        connRT.offsetMin = Vector2.zero; connRT.offsetMax = Vector2.zero;
+        _splashConnText.alignment = TextAlignmentOptions.Left;
+        var ctRT = connTextGO.GetComponent<RectTransform>();
+        ctRT.anchorMin = new Vector2(0.39f, 0f);
+        ctRT.anchorMax = new Vector2(0.95f, 1f);
+        ctRT.offsetMin = Vector2.zero; ctRT.offsetMax = Vector2.zero;
 
-        // ── Footer ───────────────────────────────────────────────────
-        AddTMP(_splashRoot, "Footer", "Press any trigger to dismiss",
-            16, FontStyles.Normal, new Color(0.5f, 0.5f, 0.5f, 1f), TextAlignmentOptions.Center,
-            new Vector2(0.1f, 0.02f), new Vector2(0.9f, 0.11f));
+        // ── Footer ────────────────────────────────────────────────────
+        AddTMP(_splashRoot, "Footer", "Pull either trigger to start scanning",
+            18, FontStyles.Normal, new Color(0.45f, 0.45f, 0.45f, 1f),
+            TextAlignmentOptions.Center,
+            new Vector2(0.10f, 0.03f), new Vector2(0.90f, 0.13f));
 
-        // ── Ambient particles ────────────────────────────────────────
+        MakeBar(_splashRoot, "BottomBar", ColourDimGreen,
+            new Vector2(0.10f, 0.02f), new Vector2(0.90f, 0.025f));
+
+        // ── Ambient particles ─────────────────────────────────────────
         CreateAmbientParticles();
 
         _splashRoot.SetActive(false);
+        Debug.Log("[UIManager] Splash screen built.");
     }
 
-    private void CreateStepCard(GameObject parent, string name,
+    private void CreateStepCard(GameObject parent,
         Vector2 anchorMin, Vector2 anchorMax,
         string number, string title, string description)
     {
-        // Card background
-        var card = new GameObject(name);
+        var card = new GameObject("Step" + number);
         card.transform.SetParent(parent.transform, false);
         var cardImg = card.AddComponent<Image>();
         cardImg.color = ColourCardBg;
         var cardRT = card.GetComponent<RectTransform>();
-        cardRT.anchorMin = anchorMin;
-        cardRT.anchorMax = anchorMax;
-        cardRT.offsetMin = new Vector2(8, 8);
-        cardRT.offsetMax = new Vector2(-8, -8);
+        cardRT.anchorMin = anchorMin; cardRT.anchorMax = anchorMax;
+        cardRT.offsetMin = new Vector2(8, 8); cardRT.offsetMax = new Vector2(-8, -8);
 
-        // Number circle
         var circleGO = new GameObject("Circle");
         circleGO.transform.SetParent(card.transform, false);
         var circleImg = circleGO.AddComponent<Image>();
         circleImg.color = ColourGreen;
         var circleRT = circleGO.GetComponent<RectTransform>();
-        circleRT.anchorMin = new Vector2(0.3f, 0.72f);
-        circleRT.anchorMax = new Vector2(0.7f, 0.95f);
+        circleRT.anchorMin = new Vector2(0.30f, 0.72f);
+        circleRT.anchorMax = new Vector2(0.70f, 0.95f);
         circleRT.offsetMin = Vector2.zero; circleRT.offsetMax = Vector2.zero;
 
-        // Number text
-        var numGO = new GameObject("Number");
+        var numGO = new GameObject("Num");
         numGO.transform.SetParent(circleGO.transform, false);
         var numTMP = numGO.AddComponent<TextMeshProUGUI>();
-        numTMP.text = number;
-        numTMP.fontSize = 36;
-        numTMP.fontStyle = FontStyles.Bold;
-        numTMP.color = ColourDarkBg;
+        numTMP.text = number; numTMP.fontSize = 38;
+        numTMP.fontStyle = FontStyles.Bold; numTMP.color = ColourDarkBg;
         numTMP.alignment = TextAlignmentOptions.Center;
         var numRT = numGO.GetComponent<RectTransform>();
         numRT.anchorMin = Vector2.zero; numRT.anchorMax = Vector2.one;
         numRT.offsetMin = Vector2.zero; numRT.offsetMax = Vector2.zero;
 
-        // Title
-        var titleGO = new GameObject("Title");
-        titleGO.transform.SetParent(card.transform, false);
-        var titleTMP = titleGO.AddComponent<TextMeshProUGUI>();
-        titleTMP.text = title;
-        titleTMP.fontSize = 28;
-        titleTMP.fontStyle = FontStyles.Bold;
-        titleTMP.color = ColourGreen;
-        titleTMP.alignment = TextAlignmentOptions.Center;
-        var titleRT = titleGO.GetComponent<RectTransform>();
-        titleRT.anchorMin = new Vector2(0.05f, 0.45f);
-        titleRT.anchorMax = new Vector2(0.95f, 0.70f);
-        titleRT.offsetMin = Vector2.zero; titleRT.offsetMax = Vector2.zero;
+        var tGO = new GameObject("Title");
+        tGO.transform.SetParent(card.transform, false);
+        var tTMP = tGO.AddComponent<TextMeshProUGUI>();
+        tTMP.text = title; tTMP.fontSize = 30;
+        tTMP.fontStyle = FontStyles.Bold; tTMP.color = ColourGreen;
+        tTMP.alignment = TextAlignmentOptions.Center;
+        var tRT = tGO.GetComponent<RectTransform>();
+        tRT.anchorMin = new Vector2(0.05f, 0.45f);
+        tRT.anchorMax = new Vector2(0.95f, 0.72f);
+        tRT.offsetMin = Vector2.zero; tRT.offsetMax = Vector2.zero;
 
-        // Description
-        var descGO = new GameObject("Description");
-        descGO.transform.SetParent(card.transform, false);
-        var descTMP = descGO.AddComponent<TextMeshProUGUI>();
-        descTMP.text = description;
-        descTMP.fontSize = 17;
-        descTMP.fontStyle = FontStyles.Normal;
-        descTMP.color = ColourGrey;
-        descTMP.alignment = TextAlignmentOptions.Center;
-        descTMP.textWrappingMode = TextWrappingModes.Normal;
-        var descRT = descGO.GetComponent<RectTransform>();
-        descRT.anchorMin = new Vector2(0.05f, 0.05f);
-        descRT.anchorMax = new Vector2(0.95f, 0.45f);
-        descRT.offsetMin = Vector2.zero; descRT.offsetMax = Vector2.zero;
+        var dGO = new GameObject("Desc");
+        dGO.transform.SetParent(card.transform, false);
+        var dTMP = dGO.AddComponent<TextMeshProUGUI>();
+        dTMP.text = description; dTMP.fontSize = 18;
+        dTMP.color = ColourGrey; dTMP.alignment = TextAlignmentOptions.Center;
+        dTMP.textWrappingMode = TextWrappingModes.Normal;
+        var dRT = dGO.GetComponent<RectTransform>();
+        dRT.anchorMin = new Vector2(0.05f, 0.05f);
+        dRT.anchorMax = new Vector2(0.95f, 0.45f);
+        dRT.offsetMin = Vector2.zero; dRT.offsetMax = Vector2.zero;
     }
 
     private void CreateAmbientParticles()
@@ -509,139 +516,156 @@ public class UIManager : MonoBehaviour
         var go = new GameObject("AmbientParticles");
         _ambientParticles = go.AddComponent<ParticleSystem>();
 
-        // Stop auto-play so we control it
         var main = _ambientParticles.main;
         main.playOnAwake = false;
-        main.startLifetime = 6f;
-        main.startSpeed = 0.03f;
-        main.startSize = new ParticleSystem.MinMaxCurve(0.005f, 0.015f);
+        main.startLifetime = 8f;
+        main.startSpeed = 0.02f;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.004f, 0.012f);
         main.startColor = new Color(ColourGreen.r, ColourGreen.g, ColourGreen.b, 1f);
-        main.maxParticles = 80;
+        main.maxParticles = 100;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
-        main.gravityModifier = -0.01f; // Slight upward float
+        main.gravityModifier = -0.008f;
 
         var emission = _ambientParticles.emission;
-        emission.rateOverTime = 15f;
+        emission.rateOverTime = 12f;
 
         var shape = _ambientParticles.shape;
         shape.shapeType = ParticleSystemShapeType.Sphere;
-        shape.radius = 1.5f;
+        shape.radius = 2.0f;
 
-        // Size over lifetime — fade in and out via size
-        var sizeOverLifetime = _ambientParticles.sizeOverLifetime;
-        sizeOverLifetime.enabled = true;
-        var sizeCurve = new AnimationCurve();
-        sizeCurve.AddKey(0f, 0f);
-        sizeCurve.AddKey(0.2f, 1f);
-        sizeCurve.AddKey(0.8f, 1f);
-        sizeCurve.AddKey(1f, 0f);
-        sizeOverLifetime.size = new ParticleSystem.MinMaxCurve(1f, sizeCurve);
+        var sol = _ambientParticles.sizeOverLifetime;
+        sol.enabled = true;
+        var curve = new AnimationCurve();
+        curve.AddKey(0f, 0f); curve.AddKey(0.15f, 1f);
+        curve.AddKey(0.85f, 1f); curve.AddKey(1f, 0f);
+        sol.size = new ParticleSystem.MinMaxCurve(1f, curve);
 
-        // Renderer — opaque material for passthrough
         var psr = go.GetComponent<ParticleSystemRenderer>();
         psr.material = CreatePassthroughMaterial(ColourGreen);
         psr.renderMode = ParticleSystemRenderMode.Billboard;
         psr.minParticleSize = 0.001f;
-        psr.maxParticleSize = 0.008f;
+        psr.maxParticleSize = 0.006f;
 
         go.SetActive(false);
     }
 
+    // ── Splash Public API ─────────────────────────────────────────────────
+
     public void ShowSplash()
     {
         if (_splashRoot == null) return;
-        _splashRoot.SetActive(true);
-        PlaceInFront(_splashRoot.transform);
 
-        // Position particles around the user
-        if (_ambientParticles != null)
-        {
-            EnsureCamera();
-            if (_playerCamera != null)
-            {
-                _ambientParticles.transform.position = _playerCamera.position;
-                _ambientParticles.gameObject.SetActive(true);
-                _ambientParticles.Play();
-            }
-        }
-
-        // Start fade-in animation
         if (_splashAnimCoroutine != null) StopCoroutine(_splashAnimCoroutine);
-        _splashAnimCoroutine = StartCoroutine(AnimateSplashIn());
+        _splashAnimCoroutine = StartCoroutine(SplashShowCoroutine());
     }
 
     public void HideSplash()
     {
         if (_splashAnimCoroutine != null) StopCoroutine(_splashAnimCoroutine);
-        _splashAnimCoroutine = StartCoroutine(AnimateSplashOut());
+        _splashAnimCoroutine = StartCoroutine(SplashHideCoroutine());
     }
 
     public void UpdateSplashConnectionStatus(bool connected, string message)
     {
         if (_splashConnText != null)
         {
-            _splashConnText.text = message;
+            _splashConnText.text = "  " + message;
             _splashConnText.color = connected ? ColourGreen : ColourAmber;
         }
+        if (_splashConnDot != null)
+            _splashConnDot.color = connected ? ColourGreen : ColourRed;
     }
 
-    private IEnumerator AnimateSplashIn()
+    // ── Splash Animations ─────────────────────────────────────────────────
+    // NO CanvasGroup.alpha! Uses scale + SetActive instead.
+
+    private IEnumerator SplashShowCoroutine()
     {
-        if (_splashCanvasGroup == null) yield break;
+        Debug.Log("[UIManager] SplashShow: waiting for camera...");
 
-        // Scale from small + fade in
-        _splashRoot.transform.localScale = Vector3.one * 0.0007f;
-        _splashCanvasGroup.alpha = 0f;
-
-        float duration = 0.6f;
-        float elapsed = 0f;
-        while (elapsed < duration)
+        // Wait for camera (OVRCameraRig may need several frames)
+        float camWait = 0f;
+        while (_playerCamera == null && camWait < 5f)
         {
-            elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(elapsed / duration);
-            // Ease-out cubic
-            float ease = 1f - Mathf.Pow(1f - t, 3f);
+            EnsureCamera();
+            camWait += Time.deltaTime;
+            yield return null;
+        }
 
-            _splashCanvasGroup.alpha = ease;
-            float scale = Mathf.Lerp(0.0007f, 0.001f, ease);
+        if (_playerCamera == null)
+        {
+            Debug.LogError("[UIManager] SplashShow: camera never found after 5s!");
+            // Last resort: try to find ANY camera
+            var anyCam = Object.FindFirstObjectByType<Camera>();
+            if (anyCam != null) _playerCamera = anyCam.transform;
+        }
+
+        Debug.Log($"[UIManager] SplashShow: camera={_playerCamera?.name ?? "NULL"}, positioning splash...");
+
+        // Position in front of user BEFORE making visible
+        PlaceInFront(_splashRoot.transform);
+
+        // Start small, then scale up (NO alpha animation)
+        _splashRoot.transform.localScale = Vector3.one * 0.0001f;
+        _splashRoot.SetActive(true);
+
+        // Start particles
+        if (_ambientParticles != null && _playerCamera != null)
+        {
+            _ambientParticles.transform.position = _playerCamera.position;
+            _ambientParticles.gameObject.SetActive(true);
+            _ambientParticles.Play();
+        }
+
+        // Scale up animation (no alpha!)
+        float duration = 0.5f;
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Time.deltaTime;
+            float p = Mathf.Clamp01(t / duration);
+            // Ease-out back (slight overshoot for punchy feel)
+            float ease = 1f - Mathf.Pow(1f - p, 3f);
+            float scale = Mathf.Lerp(0.0001f, 0.001f, ease);
             _splashRoot.transform.localScale = Vector3.one * scale;
             yield return null;
         }
 
-        _splashCanvasGroup.alpha = 1f;
         _splashRoot.transform.localScale = Vector3.one * 0.001f;
+        Debug.Log("[UIManager] Splash fully visible.");
     }
 
-    private IEnumerator AnimateSplashOut()
+    private IEnumerator SplashHideCoroutine()
     {
-        if (_splashCanvasGroup == null) yield break;
+        if (_splashRoot == null || !_splashRoot.activeSelf) yield break;
 
-        float duration = 0.4f;
-        float elapsed = 0f;
-        while (elapsed < duration)
+        // Scale down (no alpha!)
+        float duration = 0.3f;
+        float t = 0f;
+        while (t < duration)
         {
-            elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(elapsed / duration);
-            // Ease-in
-            float ease = t * t;
-            _splashCanvasGroup.alpha = 1f - ease;
-            float scale = Mathf.Lerp(0.001f, 0.0012f, ease);
+            t += Time.deltaTime;
+            float p = Mathf.Clamp01(t / duration);
+            float ease = p * p;
+            float scale = Mathf.Lerp(0.001f, 0.0001f, ease);
             _splashRoot.transform.localScale = Vector3.one * scale;
             yield return null;
         }
 
-        _splashCanvasGroup.alpha = 0f;
         _splashRoot.SetActive(false);
 
-        // Stop particles
         if (_ambientParticles != null)
         {
             _ambientParticles.Stop();
             _ambientParticles.gameObject.SetActive(false);
         }
+
+        Debug.Log("[UIManager] Splash hidden.");
     }
 
-    // ── Status & Results ──────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // STATUS, LOADING, RESULTS, ERRORS
+    // ══════════════════════════════════════════════════════════════════════
 
     public void SetStatus(string message)
     {
@@ -650,8 +674,6 @@ public class UIManager : MonoBehaviour
 
     public void ShowLoading()
     {
-        HideScanBoxes();
-
         if (resultsPanel != null) resultsPanel.SetActive(true);
         PlaceInFront(resultsPanel?.transform);
 
@@ -660,17 +682,17 @@ public class UIManager : MonoBehaviour
         SetTMP(healthText,     "Please wait...");
         SetTMP(confidenceText, "");
         SetTMP(shelfLifeText,  "");
-        SetTMP(recommendText,  "Sending image to AI model...\nCaptured image shown on the left.\n\nPress B or Y to cancel.");
+        SetTMP(recommendText,  "Sending image to AI model...\nCapture shown on the left.\n\nPress B or Y to cancel.");
         SetTMP(summaryText,    "");
         if (stageIndicator != null) stageIndicator.color = ColourAmber;
-
         SetStatus("Analyzing...");
+        Debug.Log("[UIManager] ShowLoading panel displayed.");
     }
 
     public void ShowResults(PredictResult result)
     {
         ShowScanBoxes();
-        ShowProcessingOverlay(false);
+        if (_processingOverlay != null) _processingOverlay.SetActive(false);
         PlacePreviewBesidePanel();
 
         if (resultsPanel != null) resultsPanel.SetActive(true);
@@ -689,8 +711,7 @@ public class UIManager : MonoBehaviour
         else
         {
             bool isRipe = result.ripenessLabel == "ripe";
-            string statusIcon = isRipe ? "RIPE" : "UNRIPE";
-            SetTMP(titleText,      $"Result: {statusIcon}");
+            SetTMP(titleText,      $"Result: {(isRipe ? "RIPE" : "UNRIPE")}");
             SetTMP(stageText,      $"Stage: {result.developmentStage}");
             SetTMP(healthText,     $"Health: {result.healthStatus}");
             SetTMP(confidenceText, $"Confidence: {result.confidence:F1}%");
@@ -710,7 +731,7 @@ public class UIManager : MonoBehaviour
     public void ShowError(string error)
     {
         ShowScanBoxes();
-        ShowProcessingOverlay(false);
+        if (_processingOverlay != null) _processingOverlay.SetActive(false);
         if (resultsPanel != null) resultsPanel.SetActive(true);
 
         SetTMP(titleText,      "Error");
@@ -719,19 +740,20 @@ public class UIManager : MonoBehaviour
         SetTMP(confidenceText, "");
         SetTMP(shelfLifeText,  "");
         SetTMP(recommendText,  "Check backend connection and try again.\nPull trigger to retry.");
+        SetTMP(summaryText,    "");
         if (stageIndicator != null) stageIndicator.color = ColourRed;
-
         SetStatus("Analysis failed - pull trigger to retry");
     }
 
     public void HidePanel()
     {
-        ShowScanBoxes();
         HidePreview();
         if (resultsPanel != null) resultsPanel.SetActive(false);
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // HELPERS
+    // ══════════════════════════════════════════════════════════════════════
 
     private void PlaceInFront(Transform target)
     {
@@ -747,11 +769,13 @@ public class UIManager : MonoBehaviour
         Vector3 pos = _playerCamera.position + fwd * panelDistance;
         pos.y = _playerCamera.position.y + heightOffset;
         target.position = pos;
-        target.LookAt(_playerCamera);
-        target.Rotate(0f, 180f, 0f);
+
+        Vector3 lookDir = pos - _playerCamera.position;
+        if (lookDir.sqrMagnitude > 0.001f)
+            target.rotation = Quaternion.LookRotation(lookDir);
     }
 
-    private static void StretchToFill(RectTransform rt)
+    private static void Stretch(RectTransform rt)
     {
         rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
         rt.sizeDelta = Vector2.zero; rt.localScale = Vector3.one;
@@ -762,6 +786,16 @@ public class UIManager : MonoBehaviour
         var go = new GameObject(name);
         go.transform.SetParent(parent.transform, false);
         return go.AddComponent<T>();
+    }
+
+    private static void MakeBar(GameObject parent, string name, Color color,
+        Vector2 anchorMin, Vector2 anchorMax)
+    {
+        var bar = MakeChild<Image>(parent, name);
+        bar.color = color;
+        var rt = bar.GetComponent<RectTransform>();
+        rt.anchorMin = anchorMin; rt.anchorMax = anchorMax;
+        rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
     }
 
     private static void AddTMP(GameObject parent, string name, string text,
@@ -789,7 +823,6 @@ public class UIManager : MonoBehaviour
     {
         EnsureCamera();
 
-        // Animate processing overlay dots
         if (_processingOverlay != null && _processingOverlay.activeSelf && _processingText != null)
         {
             _processingDots += Time.deltaTime * 2f;
@@ -797,59 +830,50 @@ public class UIManager : MonoBehaviour
             _processingText.text = "Analyzing" + new string('.', dots);
         }
 
-        // Keep particles following the user during splash
         if (_ambientParticles != null && _ambientParticles.gameObject.activeSelf && _playerCamera != null)
-        {
             _ambientParticles.transform.position = _playerCamera.position;
-        }
     }
 
     private void OnDestroy()
     {
-        if (_lastPreviewTex != null) Object.Destroy(_lastPreviewTex);
+        if (_lastPreviewTex    != null) Object.Destroy(_lastPreviewTex);
         _rightBox?.Destroy();
         _leftBox?.Destroy();
-        if (_rightLaser != null) Object.Destroy(_rightLaser.gameObject);
-        if (_leftLaser  != null) Object.Destroy(_leftLaser.gameObject);
+        if (_rightLaser        != null) Object.Destroy(_rightLaser.gameObject);
+        if (_leftLaser         != null) Object.Destroy(_leftLaser.gameObject);
         if (_processingOverlay != null) Object.Destroy(_processingOverlay);
-        if (_splashRoot != null) Object.Destroy(_splashRoot);
-        if (_ambientParticles != null) Object.Destroy(_ambientParticles.gameObject);
+        if (_splashRoot        != null) Object.Destroy(_splashRoot);
+        if (_ambientParticles  != null) Object.Destroy(_ambientParticles.gameObject);
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    // Inner class — one scan box (rectangle + corner brackets)
-    // ALL colors use alpha=1.0 for passthrough visibility
-    // ─────────────────────────────────────────────────────────────────────
+    // ══════════════════════════════════════════════════════════════════════
+    // SCAN BOX RENDERER (inner class) — all alpha=1.0
+    // ══════════════════════════════════════════════════════════════════════
 
     private class ScanBoxRenderer
     {
-        private readonly GameObject    _root;
-        private readonly LineRenderer  _outline;
+        private readonly GameObject     _root;
+        private readonly LineRenderer   _outline;
         private readonly LineRenderer[] _corners = new LineRenderer[4];
-        private readonly LineRenderer  _crosshairH;
-        private readonly LineRenderer  _crosshairV;
-        private readonly LineRenderer  _centerDot;
-        private readonly Color         _baseColor;
-        private readonly Material      _mat;
+        private readonly LineRenderer   _crosshairH;
+        private readonly LineRenderer   _crosshairV;
+        private readonly LineRenderer   _centerDot;
 
         public ScanBoxRenderer(string name, Color color)
         {
             _root = new GameObject(name);
-            _baseColor = color;
+            var mat = CreatePassthroughMaterial(color);
 
-            _mat = CreatePassthroughMaterial(color);
-
-            _outline = MakeLR(_root, "Outline", 0.004f, _mat);
+            _outline = MakeLR(_root, "Outline", 0.004f, mat);
             _outline.loop = true;
             _outline.positionCount = 4;
 
             for (int i = 0; i < 4; i++)
             {
-                _corners[i] = MakeLR(_root, "Corner" + i, 0.005f, _mat);
+                _corners[i] = MakeLR(_root, "Corner" + i, 0.005f, mat);
                 _corners[i].positionCount = 3;
             }
 
-            // Crosshair — dimmed via RGB, not alpha
             var crossColor = new Color(color.r * 0.6f, color.g * 0.6f, color.b * 0.6f, 1f);
             var crossMat = CreatePassthroughMaterial(crossColor);
             _crosshairH = MakeLR(_root, "CrosshairH", 0.002f, crossMat);
@@ -857,7 +881,7 @@ public class UIManager : MonoBehaviour
             _crosshairV = MakeLR(_root, "CrosshairV", 0.002f, crossMat);
             _crosshairV.positionCount = 2;
 
-            _centerDot = MakeLR(_root, "CenterDot", 0.008f, _mat);
+            _centerDot = MakeLR(_root, "CenterDot", 0.008f, mat);
             _centerDot.positionCount = 2;
         }
 
@@ -871,7 +895,7 @@ public class UIManager : MonoBehaviour
             float hw = worldSize.x * 0.5f;
             float hh = worldSize.y * 0.5f;
 
-            Vector3 toCam = (camera.position - aimPoint);
+            Vector3 toCam = camera.position - aimPoint;
             if (toCam.sqrMagnitude < 0.0001f) return;
             toCam.Normalize();
 
@@ -892,10 +916,10 @@ public class UIManager : MonoBehaviour
             float cv = worldSize.y * 0.22f * pulse;
             Vector3 rh = right * ch, uv = up * cv;
 
-            SetL(_corners[0], tl,  rh, -uv);
-            SetL(_corners[1], tr, -rh, -uv);
-            SetL(_corners[2], bl,  rh,  uv);
-            SetL(_corners[3], br, -rh,  uv);
+            SetCorner(_corners[0], tl,  rh, -uv);
+            SetCorner(_corners[1], tr, -rh, -uv);
+            SetCorner(_corners[2], bl,  rh,  uv);
+            SetCorner(_corners[3], br, -rh,  uv);
 
             float cornerWidth = 0.005f * pulse;
             for (int i = 0; i < 4; i++)
@@ -924,7 +948,7 @@ public class UIManager : MonoBehaviour
             if (_root != null) Object.Destroy(_root);
         }
 
-        private static void SetL(LineRenderer lr, Vector3 corner, Vector3 h, Vector3 v)
+        private static void SetCorner(LineRenderer lr, Vector3 corner, Vector3 h, Vector3 v)
         {
             lr.SetPosition(0, corner + h);
             lr.SetPosition(1, corner);
@@ -940,7 +964,6 @@ public class UIManager : MonoBehaviour
             lr.useWorldSpace = true;
             lr.startWidth = width; lr.endWidth = width;
             lr.material = mat;
-            // Force alpha=1 on vertex colors for passthrough
             lr.startColor = new Color(mat.color.r, mat.color.g, mat.color.b, 1f);
             lr.endColor   = new Color(mat.color.r, mat.color.g, mat.color.b, 1f);
             return lr;

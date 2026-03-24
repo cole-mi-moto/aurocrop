@@ -10,7 +10,8 @@ using UnityEditor.XR.Management.Metadata;
 
 /// <summary>
 /// CLI-callable editor script that configures all project settings for Quest 3.
-/// Usage: Unity.exe -batchmode -executeMethod ProjectSetup.Configure -projectPath <path> -quit
+/// Uses Oculus XR Plugin loader (NOT OpenXR) for Unity 2022.3 + Meta XR SDK v69.
+/// Usage: Unity.exe -batchmode -executeMethod ProjectSetup.Configure -projectPath [path] -quit
 /// </summary>
 public static class ProjectSetup
 {
@@ -27,12 +28,9 @@ public static class ProjectSetup
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
 
-        Debug.Log("[ProjectSetup] ✅ Project configuration complete!");
+        Debug.Log("[ProjectSetup] Project configuration complete!");
     }
 
-    // ─────────────────────────────────────────────
-    // Switch build target to Android
-    // ─────────────────────────────────────────────
     private static void SwitchToAndroid()
     {
         if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
@@ -47,54 +45,34 @@ public static class ProjectSetup
         }
     }
 
-    // ─────────────────────────────────────────────
-    // Player Settings (Step 6 of SETUP_GUIDE)
-    // ─────────────────────────────────────────────
     private static void ConfigurePlayerSettings()
     {
         Debug.Log("[ProjectSetup] Configuring Player Settings...");
 
-        // Package name
         PlayerSettings.SetApplicationIdentifier(
             NamedBuildTarget.Android, "com.aurocrop.questapp");
 
-        // Minimum API Level: Android 10 (API 29)
         PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel29;
-
-        // Target API Level: Automatic (highest installed)
         PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto;
-
-        // Scripting Backend: IL2CPP
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
-
-        // Target Architecture: ARM64 only
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-
-        // Default Orientation: Landscape Left
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
-
-        // Product / Company names
         PlayerSettings.productName = "AuroCrop";
         PlayerSettings.companyName = "AuroCrop";
 
-        Debug.Log("[ProjectSetup] ✅ Player Settings configured.");
+        Debug.Log("[ProjectSetup] Player Settings configured.");
     }
 
-    // ─────────────────────────────────────────────
-    // XR Plug-in Management (Step 5 of SETUP_GUIDE)
-    // ─────────────────────────────────────────────
     private static void ConfigureXRPlugin()
     {
         Debug.Log("[ProjectSetup] Configuring XR Plug-in Management...");
 
 #if UNITY_2020_1_OR_NEWER
-        // Get or create XR general settings
         var generalSettings = XRGeneralSettingsPerBuildTarget.XRGeneralSettingsForBuildTarget(
             BuildTargetGroup.Android);
 
         if (generalSettings == null)
         {
-            // Create settings assets if they don't exist
             Debug.Log("[ProjectSetup] Creating XR General Settings...");
 
             var settingsPath = "Assets/XR/Settings";
@@ -112,7 +90,6 @@ public static class ProjectSetup
             AssetDatabase.CreateAsset(managerSettings,
                 settingsPath + "/XRManagerSettings_Android.asset");
 
-            // Assign to per-build-target settings
             var buildTargetSettings = ScriptableObject.CreateInstance<XRGeneralSettingsPerBuildTarget>();
             buildTargetSettings.SetSettingsForBuildTarget(BuildTargetGroup.Android, xrGeneralSettings);
             AssetDatabase.CreateAsset(buildTargetSettings,
@@ -121,8 +98,6 @@ public static class ProjectSetup
             generalSettings = xrGeneralSettings;
         }
 
-        // For Unity 6 + Meta XR SDK v74+: uses OpenXR instead of legacy Oculus plugin
-        // The Meta XR SDK provides the OpenXR interaction profile for Quest
         if (generalSettings.Manager != null)
         {
             var loaders = generalSettings.Manager.activeLoaders;
@@ -138,11 +113,10 @@ public static class ProjectSetup
 
             if (!oculusAlreadyEnabled)
             {
-                // Unity 6 + Meta XR SDK v74+: use OpenXR loader instead of legacy Oculus
-                Debug.Log("[ProjectSetup] Enabling OpenXR Loader (for Meta Quest)...");
+                Debug.Log("[ProjectSetup] Enabling Oculus XR Plugin Loader...");
                 XRPackageMetadataStore.AssignLoader(
                     generalSettings.Manager,
-                    "UnityEngine.XR.OpenXR.OpenXRLoader",
+                    "Unity.XR.Oculus.OculusLoader",
                     BuildTargetGroup.Android);
             }
         }
@@ -151,15 +125,11 @@ public static class ProjectSetup
                          "Please enable Oculus XR loader manually in Project Settings.");
 #endif
 
-        Debug.Log("[ProjectSetup] ✅ XR Plug-in Management configured.");
+        Debug.Log("[ProjectSetup] XR Plug-in Management configured.");
     }
 
-    // ─────────────────────────────────────────────
-    // Import TMP Essentials (Step 4 of SETUP_GUIDE)
-    // ─────────────────────────────────────────────
     private static void ImportTMPEssentials()
     {
-        // Check if TMP essentials are already imported by looking for the shader
         string tmpShaderPath = "Assets/TextMesh Pro/Resources/Shaders";
         if (AssetDatabase.IsValidFolder(tmpShaderPath))
         {
@@ -167,20 +137,19 @@ public static class ProjectSetup
             return;
         }
 
-        // Find the TMP essentials unitypackage
         string[] guids = AssetDatabase.FindAssets("TMP Essential Resources");
         if (guids.Length > 0)
         {
             string packagePath = AssetDatabase.GUIDToAssetPath(guids[0]);
             Debug.Log($"[ProjectSetup] Importing TMP Essentials from: {packagePath}");
-            AssetDatabase.ImportPackage(packagePath, false); // false = no interactive dialog
+            AssetDatabase.ImportPackage(packagePath, false);
         }
         else
         {
             Debug.LogWarning("[ProjectSetup] Could not find TMP Essential Resources package. " +
-                             "You may need to import it manually via Window > TextMeshPro > Import TMP Essential Resources.");
+                             "Import manually via Window > TextMeshPro > Import TMP Essential Resources.");
         }
 
-        Debug.Log("[ProjectSetup] ✅ TMP Essentials handled.");
+        Debug.Log("[ProjectSetup] TMP Essentials handled.");
     }
 }

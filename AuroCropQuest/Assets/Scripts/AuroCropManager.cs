@@ -2,10 +2,12 @@ using System.Collections;
 using UnityEngine;
 
 /// <summary>
-/// Main controller for AuroCrop Quest 3.
-/// Supports both controllers for aiming and triggering.
-/// Includes failsafe reset for stuck analysis state and
-/// continuous retry for finding camera/controller anchors.
+/// Main orchestrator for AuroCrop Quest 3.
+/// Wires components, handles input, manages state.
+/// Analysis ONLY triggers on explicit trigger press, never automatically.
+///
+/// STATE MACHINE:
+///   Splash → Ready (scan boxes visible) → Analyzing → Results → Ready
 /// </summary>
 public class AuroCropManager : MonoBehaviour
 {
@@ -27,31 +29,31 @@ public class AuroCropManager : MonoBehaviour
     public float cooldownSeconds = 3f;
 
     [Header("Splash Settings")]
-    public float splashDuration = 6f;
+    public float splashDuration = 8f;
 
-    private bool    _isAnalyzing     = false;
-    private float   _lastAnalyzeTime = -999f;
-    private float   _analyzeStartTime = 0f; // For failsafe timeout
+    private enum AppState { Splash, Ready, Analyzing }
+    private AppState _state = AppState.Splash;
+
+    private float   _lastAnalyzeTime  = -999f;
+    private float   _analyzeStartTime = 0f;
 
     private bool      _lastTriggerWasRight = true;
     private Vector3   _rightAimPoint;
     private Vector3   _leftAimPoint;
 
-    private Transform _trackingSpace;
+    // Resolved controller anchors (children of hand anchors, better aim direction)
+    private Transform _rightControllerAnchor;
+    private Transform _leftControllerAnchor;
     private bool      _anchorsResolved = false;
-    private bool      _splashDismissed = false;
 
     // ─────────────────────────────────────────────────────────────
 
     private void Start()
     {
-        TryResolveAnchors();
-
         if (cameraCapture != null)
         {
             cameraCapture.OnStatusChanged += s  => uiManager?.SetStatus(s);
             cameraCapture.OnCaptureFailed += HandleCaptureFailed;
-            cameraCapture.OnPreviewReady  += tex => uiManager?.ShowPreview(tex);
         }
 
         if (apiClient != null)
@@ -60,152 +62,190 @@ public class AuroCropManager : MonoBehaviour
             apiClient.OnPredictionFailed   += OnPredictionFailed;
         }
 
+        // Hide scan boxes during splash
+        uiManager?.HideScanBoxes();
+
         StartCoroutine(StartupSequence());
     }
 
-    /// <summary>
-    /// Try to find hand anchors and tracking space. Called at start and retried
-    /// in Update if not yet resolved (OVRCameraRig may initialize late).
-    /// </summary>
+    // ── Anchor Resolution ─────────────────────────────────────────
+
     private void TryResolveAnchors()
     {
-        if (rightHandAnchor == null)
-            rightHandAnchor = FindHandAnchor("RightHandAnchor");
-        if (leftHandAnchor == null)
-            leftHandAnchor = FindHandAnchor("LeftHandAnchor");
+        if (_anchorsResolved) return;
 
-        if (rightHandAnchor != null && rightHandAnchor.parent != null)
-            _trackingSpace = rightHandAnchor.parent;
-        else if (leftHandAnchor != null && leftHandAnchor.parent != null)
-            _trackingSpace = leftHandAnchor.parent;
-        else
+        // Find hand anchors if not wired via Inspector
+        if (rightHandAnchor == null)
+            rightHandAnchor = FindDeep("RightHandAnchor");
+        if (leftHandAnchor == null)
+            leftHandAnchor = FindDeep("LeftHandAnchor");
+
+        // Use ControllerAnchor children for better aim direction.
+        // RightControllerAnchor is a child of RightHandAnchor in OVRCameraRig.
+        if (rightHandAnchor != null && _rightControllerAnchor == null)
         {
-            foreach (var root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
-            {
-                _trackingSpace = DeepFind(root.transform, "TrackingSpace");
-                if (_trackingSpace != null) break;
-            }
+            _rightControllerAnchor = rightHandAnchor.Find("RightControllerAnchor");
+            if (_rightControllerAnchor == null)
+                _rightControllerAnchor = rightHandAnchor; // fallback to hand
         }
 
-        _anchorsResolved = (rightHandAnchor != null || leftHandAnchor != null) && _trackingSpace != null;
+        if (leftHandAnchor != null && _leftControllerAnchor == null)
+        {
+            _leftControllerAnchor = leftHandAnchor.Find("LeftControllerAnchor");
+            if (_leftControllerAnchor == null)
+                _leftControllerAnchor = leftHandAnchor;
+        }
+
+        _anchorsResolved = (_rightControllerAnchor != null || _leftControllerAnchor != null);
 
         if (_anchorsResolved)
-            Debug.Log($"[AuroCropManager] Anchors resolved. TrackingSpace: {_trackingSpace.name}, " +
-                      $"Right: {rightHandAnchor != null}, Left: {leftHandAnchor != null}");
+            Debug.Log($"[AuroCropManager] Anchors resolved! Right={_rightControllerAnchor?.name}, Left={_leftControllerAnchor?.name}");
         else
-            Debug.Log("[AuroCropManager] Anchors not yet resolved, will retry...");
+            Debug.Log($"[AuroCropManager] Anchors NOT resolved. rightHand={rightHandAnchor != null}, leftHand={leftHandAnchor != null}");
     }
 
-    private static Transform FindHandAnchor(string anchorName)
+    private static Transform FindDeep(string name)
     {
         foreach (var root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
         {
-            Transform found = root.transform.Find("TrackingSpace/" + anchorName);
-            if (found != null) return found;
-            found = DeepFind(root.transform, anchorName);
+            Transform found = FindRecursive(root.transform, name);
             if (found != null) return found;
         }
         return null;
     }
 
-    private static Transform DeepFind(Transform parent, string name)
+    private static Transform FindRecursive(Transform parent, string name)
     {
+        if (parent.name == name) return parent;
         foreach (Transform child in parent)
         {
-            if (child.name == name) return child;
-            Transform result = DeepFind(child, name);
+            Transform result = FindRecursive(child, name);
             if (result != null) return result;
         }
         return null;
     }
 
+    // ── Startup ───────────────────────────────────────────────────
+
     private IEnumerator StartupSequence()
     {
+        _state = AppState.Splash;
+
+        // Give OVRCameraRig a moment to initialize
+        yield return null;
+        yield return null;
+
+        TryResolveAnchors();
+
+        // Show splash (UIManager waits for camera internally)
         uiManager?.ShowSplash();
 
+        // Test backend connection
         if (apiClient != null)
         {
             yield return apiClient.TestConnection((success, msg) =>
             {
                 Debug.Log($"[AuroCropManager] Backend: {msg}");
                 uiManager?.UpdateSplashConnectionStatus(success, success
-                    ? "Connected to backend!"
-                    : "WARNING: Cannot reach backend. Check API URL.");
-                uiManager?.SetStatus(success
-                    ? "Ready - point at a plant and pull the trigger"
-                    : "WARNING: Cannot reach backend. Check API URL.");
+                    ? "Backend connected - ready to scan!"
+                    : "Backend offline - check your connection");
             });
         }
 
-        // Wait for splash duration, but allow early dismissal via trigger
+        // Wait for splash duration, allow early dismiss via trigger
+        bool dismissed = false;
         float waited = 0f;
-        while (waited < splashDuration && !_splashDismissed)
+        while (waited < splashDuration && !dismissed)
         {
             waited += Time.deltaTime;
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, OVRInput.Controller.RTouch) ||
+                OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger, OVRInput.Controller.LTouch))
+                dismissed = true;
+#endif
+#if UNITY_EDITOR
+            if (Input.GetKeyDown(KeyCode.Space))
+                dismissed = true;
+#endif
             yield return null;
         }
 
+        // Transition to ready state
         uiManager?.HideSplash();
-        uiManager?.SetStatus("Ready - point at a plant and pull the trigger");
+
+        // Small delay for splash fade-out animation
+        yield return new WaitForSeconds(0.5f);
+
+        _state = AppState.Ready;
+        uiManager?.ShowScanBoxes();
+        uiManager?.SetStatus("Point at a plant and pull the trigger to scan");
+
+        Debug.Log($"[AuroCropManager] STATE=Ready. anchorsResolved={_anchorsResolved}, " +
+                  $"rightCtrl={_rightControllerAnchor?.name ?? "NULL"}, leftCtrl={_leftControllerAnchor?.name ?? "NULL"}, " +
+                  $"Camera.main={Camera.main?.name ?? "NULL"}");
     }
 
-    // ─────────────────────────────────────────────────────────────
+    // ── Update Loop ───────────────────────────────────────────────
 
     private void Update()
     {
-        // Retry finding anchors if not yet resolved
         if (!_anchorsResolved)
             TryResolveAnchors();
 
-        UpdateAimPoints();
-        UpdateScanBox();
+        if (_state == AppState.Ready || _state == AppState.Analyzing)
+        {
+            UpdateAimPoints();
+            if (_state == AppState.Ready)
+                UpdateScanBox();
+        }
+
         HandleInput();
 
         // Failsafe: reset stuck analysis state after 45 seconds
-        if (_isAnalyzing && Time.time - _analyzeStartTime > 45f)
+        if (_state == AppState.Analyzing && Time.time - _analyzeStartTime > 45f)
         {
             Debug.LogWarning("[AuroCropManager] Failsafe: resetting stuck analysis state after 45s.");
-            _isAnalyzing = false;
+            _state = AppState.Ready;
             uiManager?.ShowError("Request timed out. Is the backend running?");
+            uiManager?.ShowScanBoxes();
         }
     }
 
     private void UpdateAimPoints()
     {
-#if UNITY_ANDROID && !UNITY_EDITOR
-        if (_trackingSpace != null)
-        {
-            var rPos = OVRInput.GetLocalControllerPosition(OVRInput.Controller.RTouch);
-            var rRot = OVRInput.GetLocalControllerRotation(OVRInput.Controller.RTouch);
-            _rightAimPoint = _trackingSpace.TransformPoint(rPos)
-                           + (_trackingSpace.rotation * rRot * Vector3.forward) * scanDistance;
+        // Use controller anchor transforms directly — OVRCameraRig already updates
+        // them to world-space every frame. Controller anchors point where the
+        // physical controller is aimed, giving natural "point and shoot" control.
+        if (_rightControllerAnchor != null)
+            _rightAimPoint = _rightControllerAnchor.position + _rightControllerAnchor.forward * scanDistance;
+        if (_leftControllerAnchor != null)
+            _leftAimPoint = _leftControllerAnchor.position + _leftControllerAnchor.forward * scanDistance;
 
-            var lPos = OVRInput.GetLocalControllerPosition(OVRInput.Controller.LTouch);
-            var lRot = OVRInput.GetLocalControllerRotation(OVRInput.Controller.LTouch);
-            _leftAimPoint  = _trackingSpace.TransformPoint(lPos)
-                           + (_trackingSpace.rotation * lRot * Vector3.forward) * scanDistance;
-            return;
-        }
-        if (rightHandAnchor != null)
-            _rightAimPoint = rightHandAnchor.position + rightHandAnchor.forward * scanDistance;
-        if (leftHandAnchor != null)
-            _leftAimPoint  = leftHandAnchor.position  + leftHandAnchor.forward  * scanDistance;
-#else
-        if (Camera.main != null)
+        // Fallback: if no anchors resolved, use headset forward so scan box is at
+        // least visible (better than invisible at origin). Works on device AND editor.
+        if (_rightControllerAnchor == null && _leftControllerAnchor == null)
         {
-            Transform cam = Camera.main.transform;
-            _rightAimPoint = cam.position + cam.forward * scanDistance;
-            _leftAimPoint  = cam.position + cam.forward * scanDistance;
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                _rightAimPoint = cam.transform.position + cam.transform.forward * scanDistance;
+                _leftAimPoint  = cam.transform.position + cam.transform.forward * scanDistance;
+            }
         }
-#endif
     }
 
     private void UpdateScanBox()
     {
         if (cameraCapture == null) return;
 
-        Transform rightSource = rightHandAnchor;
-        Transform leftSource  = leftHandAnchor;
+        // Pass source transforms for laser rendering. If controller anchors
+        // aren't resolved, fall back to camera so the scan box still appears.
+        Transform rightSource = _rightControllerAnchor;
+        Transform leftSource  = _leftControllerAnchor;
+
+        if (rightSource == null && leftSource == null && Camera.main != null)
+            rightSource = Camera.main.transform;
 
         uiManager?.UpdateScanBox(
             _rightAimPoint, _leftAimPoint,
@@ -233,42 +273,39 @@ public class AuroCropManager : MonoBehaviour
         dismiss    = Input.GetKeyDown(KeyCode.Escape);
 #endif
 
-        // Allow dismissing at any time (including during analysis)
-        if (dismiss)
+        // Dismiss results/errors at any time
+        if (dismiss && _state != AppState.Splash)
         {
-            if (_isAnalyzing)
+            if (_state == AppState.Analyzing)
             {
-                // Cancel analysis
-                _isAnalyzing = false;
                 Debug.Log("[AuroCropManager] Analysis cancelled by user.");
                 uiManager?.SetStatus("Cancelled - pull trigger to try again");
             }
+            _state = AppState.Ready;
             uiManager?.HidePanel();
+            uiManager?.ShowScanBoxes();
         }
 
-        // Allow trigger to dismiss splash early
-        if (!_splashDismissed && (rightFired || leftFired))
+        // Trigger analysis only in Ready state
+        if (_state == AppState.Ready)
         {
-            _splashDismissed = true;
-            // Don't consume the trigger — let it also start analysis
+            if (rightFired) { _lastTriggerWasRight = true;  TriggerAnalysis(); }
+            if (leftFired)  { _lastTriggerWasRight = false; TriggerAnalysis(); }
         }
-
-        if (rightFired) { _lastTriggerWasRight = true;  TriggerAnalysis(); }
-        if (leftFired)  { _lastTriggerWasRight = false; TriggerAnalysis(); }
     }
 
-    // ─────────────────────────────────────────────────────────────
+    // ── Analysis ──────────────────────────────────────────────────
 
     public void TriggerAnalysis()
     {
-        if (_isAnalyzing)                                    return;
+        if (_state != AppState.Ready) return;
         if (Time.time - _lastAnalyzeTime < cooldownSeconds) return;
         StartCoroutine(AnalyzeCoroutine());
     }
 
     private IEnumerator AnalyzeCoroutine()
     {
-        _isAnalyzing      = true;
+        _state = AppState.Analyzing;
         _lastAnalyzeTime  = Time.time;
         _analyzeStartTime = Time.time;
 
@@ -279,19 +316,55 @@ public class AuroCropManager : MonoBehaviour
         StartCoroutine(StopVibrationAfter(0.15f, controller));
 #endif
 
+        uiManager?.HideScanBoxes();
         uiManager?.ShowLoading();
+
         yield return new WaitForEndOfFrame();
 
-        if (cameraCapture != null)
+        if (cameraCapture == null)
         {
-            cameraCapture.AimPoint  = _lastTriggerWasRight ? _rightAimPoint : _leftAimPoint;
-            cameraCapture.AimSource = _lastTriggerWasRight ? rightHandAnchor : leftHandAnchor;
-            cameraCapture.CaptureAndSendFrame();
+            uiManager?.ShowError("CameraCapture component missing.");
+            _state = AppState.Ready;
+            uiManager?.ShowScanBoxes();
+            yield break;
+        }
+
+        Debug.Log("[AuroCropManager] Capturing frame...");
+        Texture2D captureTex = cameraCapture.CaptureFrameAsTexture();
+        Debug.Log($"[AuroCropManager] CaptureFrameAsTexture returned: {(captureTex != null ? $"{captureTex.width}x{captureTex.height}" : "NULL")}");
+        if (captureTex == null)
+        {
+            uiManager?.ShowError("Could not capture camera frame.");
+            _state = AppState.Ready;
+            uiManager?.ShowScanBoxes();
+            yield break;
+        }
+
+        uiManager?.ShowPreview(captureTex);
+        uiManager?.SetStatus("Sending to AI model...");
+
+        byte[] jpegBytes = captureTex.EncodeToJPG(85);
+
+        if (jpegBytes == null || jpegBytes.Length == 0)
+        {
+            uiManager?.ShowError("JPEG encoding failed.");
+            _state = AppState.Ready;
+            uiManager?.ShowScanBoxes();
+            yield break;
+        }
+
+        Debug.Log($"[AuroCropManager] Sending {jpegBytes.Length} bytes to backend.");
+
+        if (apiClient != null)
+        {
+            apiClient.SendPrediction(jpegBytes);
+            yield return StartCoroutine(WaitForPrediction());
         }
         else
         {
-            uiManager?.ShowError("CameraCapture component missing.");
-            _isAnalyzing = false;
+            uiManager?.ShowError("APIClient component missing.");
+            _state = AppState.Ready;
+            uiManager?.ShowScanBoxes();
         }
     }
 
@@ -303,34 +376,12 @@ public class AuroCropManager : MonoBehaviour
     }
 #endif
 
-    public void SendImageToBackend(byte[] imageData)
-    {
-        if (imageData == null || imageData.Length == 0)
-        {
-            uiManager?.ShowError("Empty image data.");
-            _isAnalyzing = false;
-            return;
-        }
-
-        Debug.Log($"[AuroCropManager] Sending {imageData.Length} bytes.");
-
-        if (apiClient != null)
-        {
-            apiClient.SendPrediction(imageData);
-            StartCoroutine(WaitForPrediction());
-        }
-        else
-        {
-            uiManager?.ShowError("APIClient component missing.");
-            _isAnalyzing = false;
-        }
-    }
-
     private void HandleCaptureFailed(string error)
     {
         Debug.LogError($"[AuroCropManager] Capture failed: {error}");
         uiManager?.ShowError(error);
-        _isAnalyzing = false;
+        _state = AppState.Ready;
+        uiManager?.ShowScanBoxes();
     }
 
     private IEnumerator WaitForPrediction()
@@ -338,8 +389,7 @@ public class AuroCropManager : MonoBehaviour
         float timeout = 35f;
         while (apiClient != null && apiClient.IsBusy && timeout > 0)
         {
-            // Check if user cancelled
-            if (!_isAnalyzing)
+            if (_state != AppState.Analyzing)
             {
                 Debug.Log("[AuroCropManager] Prediction wait cancelled.");
                 yield break;
@@ -350,15 +400,15 @@ public class AuroCropManager : MonoBehaviour
         if (timeout <= 0)
         {
             uiManager?.ShowError("Request timed out. Is the backend running?");
+            _state = AppState.Ready;
+            uiManager?.ShowScanBoxes();
         }
-        _isAnalyzing = false;
     }
 
     private void OnPredictionSuccess(PredictResult result)
     {
         Debug.Log($"[AuroCropManager] Result: {result.ripenessLabel} ({result.confidence}%)");
 
-        // Success haptic
 #if UNITY_ANDROID && !UNITY_EDITOR
         OVRInput.SetControllerVibration(0.1f, 0.2f, OVRInput.Controller.RTouch);
         OVRInput.SetControllerVibration(0.1f, 0.2f, OVRInput.Controller.LTouch);
@@ -367,13 +417,14 @@ public class AuroCropManager : MonoBehaviour
 #endif
 
         uiManager?.ShowResults(result);
-        _isAnalyzing = false;
+        _state = AppState.Ready;
     }
 
     private void OnPredictionFailed(string error)
     {
         Debug.LogError($"[AuroCropManager] API error: {error}");
         uiManager?.ShowError(error);
-        _isAnalyzing = false;
+        _state = AppState.Ready;
+        uiManager?.ShowScanBoxes();
     }
 }
