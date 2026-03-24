@@ -1,4 +1,52 @@
+# ── Python ────────────────────────────────────────────────
 cv_env/
+venv/
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 .ipynb_checkpoints/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ── SSL certificates (NEVER commit private keys) ──────────
+cert.pem
+key.pem
+*.pem
+*.key
+*.crt
+
+# ── ML model weights (large binary; use Git LFS or external storage) ──
+tomato_model.pth
+*.pth
+*.pt
+*.onnx
+
+# ── Logs & tunnels ────────────────────────────────────────
+*.log
+api_tunnel.log
+
+# ── Dataset & training data (large; consider DVC or external storage) ──
+Data/
+Riped and Unriped Tomato Dataset/
+
+# ── Unity ─────────────────────────────────────────────────
+AuroCropQuest/Library/
+AuroCropQuest/Temp/
+AuroCropQuest/Logs/
+AuroCropQuest/UserSettings/
+AuroCropQuest/Builds/
+AuroCropQuest/build/
+*.apk
+*.aab
+
+# ── OS / editor noise ─────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
