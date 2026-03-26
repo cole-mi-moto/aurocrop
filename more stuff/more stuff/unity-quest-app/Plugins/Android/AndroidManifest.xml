@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.aurocrop.questapp">
+
+    <!-- ============================================================ -->
+    <!-- PERMISSIONS: These are critical for Quest 3 camera access     -->
+    <!-- ============================================================ -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Quest passthrough / environment access permissions -->
+    <uses-permission android:name="com.oculus.permission.USE_SCENE" />
+
+    <!-- Declare that this app uses the camera (optional feature so it
+         still installs on devices without cameras, though Quest 3 has one) -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
+    <!-- Quest 3 specific: request passthrough camera access -->
+    <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+
+    <application>
+
+        <!-- Required Meta Quest metadata -->
+        <meta-data android:name="com.samsung.android.vr.application.mode" android:value="vr_only" />
+        <meta-data android:name="com.oculus.supportedDevices" android:value="quest3" />
+
+        <!-- Enable passthrough -->
+        <meta-data android:name="com.oculus.experimental.enabled" android:value="true" />
+        <meta-data android:name="com.oculus.MR_ENABLED" android:value="true" />
+
+        <!-- Main Unity activity - leave the rest to Unity's build system -->
+    </application>
+
+</manifest>
